@@ -32,3 +32,36 @@ The service definition is a candidate. Before enabling it, add explicit
 startup gates for nginx, the admin web service, and update workers, and a
 nonprivileged display fallback if provisioning fails. Verify the final
 systemd ordering on the actual Pi, then test on a separately flashed card.
+
+## Stage 2: existing-device adoption and reboot integration
+
+Once the first five preflight tests pass, fetch the latest candidate branch
+in the detached test worktree and run the one-time platform migration:
+
+```bash
+cd /tmp/kiosk-provisioning-test
+git fetch origin provisioning-test
+git checkout --detach FETCH_HEAD
+sudo bash install-provisioning.sh
+```
+
+This re-runs the tests, verifies the effective LightDM auto-login account,
+adopts the current kiosk, and starts the root init unit before attaching
+startup dependencies. It gates nginx, web administration and update workers;
+the graphical session remains able to show a local error page on provisioning
+failure, but must never auto-login the administrator. No application or OS
+update is performed, and the migration does not reboot. If a migration check
+fails, it removes only its newly installed platform files. Review the output
+and current service state before retrying.
+
+After a successful migration, reboot during a maintenance window and check:
+
+```bash
+systemctl is-active spaceland-kiosk-init.service nginx.service spaceland-kiosk-web.service lightdm.service
+sudo journalctl -b -u spaceland-kiosk-init.service -u lightdm.service --no-pager
+sudo ls -l /run/spaceland-kiosk-ready
+```
+
+Confirm the browser still shows its saved destination and the admin dashboard
+still works. Actual first-boot identity creation and offline image sealing
+remain pending. The existing Pi is not used as an unsealed distributable image.
