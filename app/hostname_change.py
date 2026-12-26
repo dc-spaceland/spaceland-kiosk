@@ -7,6 +7,7 @@ additional services. The existing TLS private key is retained.
 import fcntl
 import ipaddress
 import os
+import pwd
 import socket
 import stat
 import subprocess
@@ -16,6 +17,7 @@ import uuid
 from pathlib import Path
 
 from common import STATE, RENAME, LOCK, atomic_json, hostname_aliases, validate_hostname
+from control import SERVICE, kioskctl
 
 HOSTS = Path("/etc/hosts")
 CERT = Path("/etc/spaceland-kiosk/tls/server.crt")
@@ -127,6 +129,22 @@ def certificate_san(new):
                 ips.add(str(ip))
     return ",".join(["DNS:" + n for n in sorted(names)] + ["IP:" + ip for ip in sorted(ips)])
 
+def stop_display_for_rename():
+    """Quiesce Chromium while the current hostname still owns its profile."""
+    kioskctl("stop", SERVICE, timeout=105)
+    account = pwd.getpwnam("kiosk")
+    processes = subprocess.run(
+        ["/usr/bin/pgrep", "-u", str(account.pw_uid), "-x", "chromium"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    if processes.returncode != 1:
+        raise RuntimeError("Cannot confirm Chromium has stopped; profile locks left intact.")
+    # The service is stopped and no Chromium process for the display user
+    # remains. Unlink only the three singleton entries, as the kiosk user,
+    # never the profile, cookies, or symlink targets.
+    profile = Path(account.pw_dir) / ".local/share/spaceland-kiosk/chromium"
+    run("/usr/sbin/runuser", "-u", "kiosk", "--", "/usr/bin/rm", "-f", "--",
+        *(str(profile / name) for name in ("SingletonLock", "SingletonSocket", "SingletonCookie")))
+
 def request_reboot():
     run("/usr/bin/systemctl", "--no-block", "reboot")
 
@@ -152,6 +170,10 @@ def change(new):
                 "-out", str(cert))
             fingerprint = run(OPENSSL, "x509", "-in", str(cert), "-noout",
                               "-fingerprint", "-sha256").encode()
+            # Stop before modifying the hostname, so Chromium can release
+            # its old hostname/PID lock. Restore the display last on failure.
+            undo.append(lambda: kioskctl("--no-block", "start", SERVICE))
+            stop_display_for_rename()
             for ident, values in profiles:
                 if values != ("yes", "", ""):
                     undo.append(lambda ident=ident, values=values: modify_profile(ident, values))

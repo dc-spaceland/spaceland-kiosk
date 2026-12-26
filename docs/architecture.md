@@ -22,10 +22,12 @@ hardware-test prototype, not a complete image-building system.
   Local hostname validation and new certificate SANs use the device's
   hostname and DNS search domains from /etc/resolv.conf. The confirmed
   rename request uses a delayed one-shot helper through the existing
-  reboot timer. It updates the persistent hostname, hosts mapping,
+  reboot timer. It stops Chromium before changing the hostname and removes
+  only singleton entries after confirming the browser is stopped. It
+  updates the persistent hostname, hosts mapping,
   saved DHCPv4 Ethernet/Wi-Fi profiles, and TLS certificate (same key),
   then reboots. The request broker remains read-only on /etc. Ordinary
-  errors attempt rollback; interrupted renames require inspection until
+  errors attempt rollback and restart the display; interrupted renames require inspection until
   boot-time transaction reconciliation is implemented. DNS registration
   must be verified against the site's authoritative DNS server.
 - Runtime state, local certificates, account credentials and browser profiles

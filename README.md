@@ -1,6 +1,6 @@
 # Spaceland Kiosk — hardware-test repository
 
-Current application: v0.1.5. This is a development prototype, not a production image.
+Current application: v0.1.6. This is a development prototype, not a production image.
 
 This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
 
@@ -71,12 +71,12 @@ On your maintenance workstation, inspect the presented certificate in the browse
 
 Use a unique short DNS name in **System → Hostname**, confirm, and select
 **Change hostname and reboot**. The request is acknowledged before the
-delayed one-shot rename operation begins. It updates the local hostname and
+delayed one-shot rename operation begins. Chromium is stopped before changing the OS hostname, and only its stale singleton lock entries are removed after confirming no Chromium process remains. Its profile and cookies are retained. It updates the local hostname and
 hosts mapping, configures saved DHCPv4 Ethernet/Wi-Fi profiles to send the
 persistent system hostname (clearing any stale explicit DHCP hostname/FQDN),
 and renews the certificate with the existing private key. Static addressing
 and Wi-Fi credentials are not changed. On ordinary errors the helper attempts
-rollback instead of rebooting; an abrupt power interruption is not yet
+rollback and restores the display service instead of rebooting; an abrupt power interruption is not yet
 automatically repaired. The dashboard can report an interrupted operation.
 
 After reboot, reconnect at the new short hostname, its DNS FQDN, or the
@@ -103,7 +103,7 @@ sudo journalctl -u spaceland-kiosk-reboot.service -n 80 --no-pager
 3. Set a known working destination URL from your network. Confirm Chromium changes on the monitor and the URL remains in the dashboard.
 4. Try each screen rotation and confirm the monitor orientation and URL. Restart the browser and reboot from the dashboard; verify both saved settings persist. Return rotation to 0° if desired. Rotation is applied to all enabled outputs at service startup; monitor hotplug after startup may require a browser restart. A failed rotation is logged and does not prevent Chromium from starting.
 5. Blank the URL, save, and check the local setup screen appears again. Confirm cursor hiding and display behavior remain as previously tested.
-6. Rename the test kiosk using a unique unused hostname. Verify the actual hostname, new DNS A/PTR records, new HTTPS certificate fingerprint, and saved display settings after reboot.
+6. Rename the test kiosk using a unique unused hostname. Verify the actual hostname, new DNS A/PTR records, new HTTPS certificate fingerprint, and saved display settings after reboot. Confirm Chromium starts without displaying an old-hostname profile lock dialog.
 7. After those checks pass, test manual OS update during a maintenance window. Confirm dashboard status, check the update journal, and confirm the display still works. The update intentionally does not automatically restart the whole Pi.
 
 Complete the display and hostname checks before launching the OS update.

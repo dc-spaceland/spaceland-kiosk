@@ -11,12 +11,12 @@ RENAME_SCRIPT="/opt/spaceland-kiosk/current/app/hostname_change.py"
 def run(args, timeout=8, check=True):
     return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=check)
 
-def kioskctl(*args, check=True):
+def kioskctl(*args, check=True, timeout=8):
     uid=pwd.getpwnam("kiosk").pw_uid
     runtime=f"/run/user/{uid}"
     return run(["/usr/sbin/runuser","-u","kiosk","--","/usr/bin/env",
         f"XDG_RUNTIME_DIR={runtime}",f"DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus",
-        SYSTEMCTL,"--user",*args],check=check)
+        SYSTEMCTL,"--user",*args],check=check,timeout=timeout)
 
 def unit_state(unit):
     return run([SYSTEMCTL,"show",unit,"-p","ActiveState","--value"],check=False).stdout.strip()

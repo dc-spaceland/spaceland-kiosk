@@ -71,7 +71,29 @@ class HostnameTest(unittest.TestCase):
             self.assertEqual(control.rename_state(False)["state"],"interrupted")
             self.assertEqual(control.rename_state(True)["state"],"running")
 
-    def exercise_change(self, fail=False):
+    def test_stop_display_clears_only_singletons(self):
+        with patch.object(rename, "kioskctl") as kctl, \
+                patch.object(rename.pwd, "getpwnam", return_value=Mock(pw_uid=1001,pw_dir="/home/kiosk")), \
+                patch.object(rename.subprocess, "run", return_value=Mock(returncode=1)) as proc, \
+                patch.object(rename, "run") as run:
+            rename.stop_display_for_rename()
+            kctl.assert_called_once_with("stop",rename.SERVICE,timeout=105)
+            self.assertEqual(proc.call_args.args[0],["/usr/bin/pgrep","-u","1001","-x","chromium"])
+            self.assertEqual(run.call_args.args[:7],("/usr/sbin/runuser","-u","kiosk","--","/usr/bin/rm","-f","--"))
+            self.assertEqual(run.call_args.args[7:],tuple("/home/kiosk/.local/share/spaceland-kiosk/chromium/"+name
+                for name in ("SingletonLock","SingletonSocket","SingletonCookie")))
+
+    def test_stop_display_refuses_live_or_unknown_chromium(self):
+        for code in (0,2):
+            with self.subTest(code=code), patch.object(rename, "kioskctl"), \
+                    patch.object(rename.pwd, "getpwnam", return_value=Mock(pw_uid=1001)), \
+                    patch.object(rename.subprocess, "run", return_value=Mock(returncode=code)), \
+                    patch.object(rename, "run") as run:
+                with self.assertRaises(RuntimeError):
+                    rename.stop_display_for_rename()
+                run.assert_not_called()
+
+    def exercise_change(self, fail=False, stop_fail=False):
         with tempfile.TemporaryDirectory() as directory:
             base=Path(directory)
             hosts=base/"hosts"; hosts.write_text("127.0.0.1 localhost\n127.0.1.1 old\n")
@@ -81,6 +103,7 @@ class HostnameTest(unittest.TestCase):
             state=base/"rename.json"
             original_host="old"
             host=original_host
+            stopped=False
             profile=("yes","old","")
             original_profile=profile
             def runner(*args):
@@ -88,6 +111,7 @@ class HostnameTest(unittest.TestCase):
                 if args== (rename.HOSTNAMECTL, "--static"):
                     return host+"\n"
                 if args[0]==rename.HOSTNAMECTL and "hostname" in args:
+                    self.assertTrue(stopped, "Chromium must stop before hostname changes")
                     host=args[-1]
                     return ""
                 if args[0]==rename.OPENSSL and args[1]=="req":
@@ -99,6 +123,12 @@ class HostnameTest(unittest.TestCase):
                 if args==("/usr/sbin/nginx","-t"):
                     return ""
                 raise AssertionError(args)
+            def stop():
+                nonlocal stopped
+                self.assertEqual(host,original_host)
+                if stop_fail:
+                    raise RuntimeError("Chromium still running")
+                stopped=True
             def modify(ident, values):
                 nonlocal profile
                 self.assertEqual(ident,"profile")
@@ -111,11 +141,18 @@ class HostnameTest(unittest.TestCase):
                     patch.object(rename,"dhcp_profiles",return_value=[("profile",profile)]), \
                     patch.object(rename,"modify_profile",side_effect=modify), \
                     patch.object(rename,"certificate_san",return_value="DNS:new"), \
-                    patch.object(rename,"request_reboot",side_effect=reboot) as restart:
-                self.assertEqual(rename.change("new"), 1 if fail else 0)
-                restart.assert_called_once()
+                    patch.object(rename,"request_reboot",side_effect=reboot) as restart, \
+                    patch.object(rename,"stop_display_for_rename",side_effect=stop) as stop_call, \
+                    patch.object(rename,"kioskctl") as displayctl:
+                self.assertEqual(rename.change("new"), 1 if fail or stop_fail else 0)
+                stop_call.assert_called_once()
+                if stop_fail:
+                    restart.assert_not_called()
+                else:
+                    restart.assert_called_once()
                 self.assertEqual(key.read_bytes(), b"unchanged key")
-                if fail:
+                if fail or stop_fail:
+                    displayctl.assert_called_once_with("--no-block","start",rename.SERVICE)
                     self.assertEqual(host,original_host)
                     self.assertEqual(profile,original_profile)
                     self.assertIn("127.0.1.1 old",hosts.read_text())
@@ -123,6 +160,7 @@ class HostnameTest(unittest.TestCase):
                     self.assertEqual(fingerprint.read_bytes(),b"old fingerprint")
                     self.assertEqual(common.read_json(state)["state"],"failed")
                 else:
+                    displayctl.assert_not_called()
                     self.assertEqual(host,"new")
                     self.assertEqual(profile,("yes","",""))
                     self.assertIn("127.0.1.1\tnew",hosts.read_text())
@@ -135,6 +173,9 @@ class HostnameTest(unittest.TestCase):
 
     def test_rename_rollback(self):
         self.exercise_change(fail=True)
+
+    def test_rename_aborts_if_chromium_cannot_stop(self):
+        self.exercise_change(stop_fail=True)
 
 if __name__ == "__main__":
     unittest.main()
