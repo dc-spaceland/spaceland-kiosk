@@ -98,3 +98,28 @@ credentials and settings. If it fails, do not reboot until repaired.
 The boot-order regression tests exercise an isolated systemd unit graph
 with Cloud-init's After=multi-user.target dependency. Actual reboot testing
 on the Pi remains required.
+
+## Plymouth/LightDM runtime wait
+
+On the physical Pi the initial corrected ordering exposed a second, implicit
+dependency: multi-user.target waits for plymouth-quit-wait.service, whose
+process waits for LightDM to release the boot splash. If LightDM waits for the
+initializer, Cloud-init final can never start. This is a runtime wait, not an
+explicit systemd ordering-edge cycle.
+
+If this occurs and SSH is working, `sudo plymouth quit` releases the splash
+and lets the current boot resume. Wait for the init and web services to
+become active before running the updated repair script. It accepts either
+previous known revision and does not stop or restart services.
+
+The final topology allows LightDM to start after the earlier cloud-config
+stage, without waiting for Cloud-init final or the kiosk initializer. The
+unprivileged kiosk display launcher waits up to 180 seconds for a root-owned
+readiness marker and shows the local error page on failure or timeout.
+The normal signed launcher is never executed before initialization succeeds.
+Plymouth's wait also has a 45-second defensive startup bound, so a separate
+graphical startup failure cannot hold multi-user.target indefinitely.
+
+The user may briefly see the desktop during first boot while the display
+launcher is waiting. In a successful boot, the normal kiosk screen opens
+automatically after initialization. Reboot and test on the actual hardware.
