@@ -69,5 +69,25 @@ class ProvisionTests(unittest.TestCase):
                     provision.boot()
                 tls.assert_not_called()
 
+    def test_display_login_guard(self):
+        good = "   [Seat:*]\nB  user-session=rpd-labwc\nB  autologin-user=kiosk\nB  autologin-session=rpd-labwc\n"
+        self.assertTrue(provision.safe_display_config(good))
+        self.assertFalse(provision.safe_display_config(good.replace("autologin-user=kiosk", "autologin-user=pi")))
+        self.assertFalse(provision.safe_display_config(good + "C  autologin-user=pi\n"))
+        self.assertFalse(provision.safe_display_config(good.replace("autologin-session=rpd-labwc", "")))
+
+    def test_error_page_escapes_hostname_and_address(self):
+        path = Path(__file__).resolve().parents[1] / "platform" / "provision-display.py"
+        spec = importlib.util.spec_from_file_location("provision_display", path)
+        display = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(display)
+        self.assertIn("&lt;bad&gt;", display.error_page("<bad>", "192.0.2.1"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertFalse(display.provisioned(root / "ready"))
+            (root / "other").touch()
+            (root / "ready").symlink_to(root / "other")
+            self.assertFalse(display.provisioned(root / "ready"))
+
 if __name__ == "__main__":
     unittest.main()
