@@ -1,0 +1,16 @@
+[Unit]
+Description=Validate and initialize Spaceland Kiosk identity
+Wants=cloud-final.service NetworkManager.service
+After=cloud-final.service NetworkManager.service
+Before=nginx.service spaceland-kiosk-web.service lightdm.service spaceland-kiosk-schedule.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/spaceland-kiosk/bootstrap/provision.py boot
+RemainAfterExit=yes
+TimeoutStartSec=180
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
