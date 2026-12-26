@@ -1,6 +1,6 @@
 [Unit]
 Description=Validate and initialize Spaceland Kiosk identity
-Wants=cloud-final.service NetworkManager.service
+Wants=cloud-final.service NetworkManager.service nginx.service spaceland-kiosk-web.service
 Requires=spaceland-kiosk-app-recovery.service
 After=cloud-final.service NetworkManager.service spaceland-kiosk-app-recovery.service
 Before=nginx.service spaceland-kiosk-web.service lightdm.service spaceland-kiosk-schedule.service
@@ -14,4 +14,4 @@ TimeoutStartSec=180
 UMask=0077
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=cloud-final.service
