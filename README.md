@@ -1,6 +1,6 @@
 # Spaceland Kiosk — hardware-test repository
 
-Current application: v0.1.8. This is a development prototype, not a production image.
+Current application: v0.1.9. This is a development prototype, not a production image.
 
 This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
 
@@ -144,7 +144,7 @@ the publisher as a regular user:
 ```bash
 cd ~/spaceland-kiosk
 git pull --ff-only
-bash make-release.sh ~/kiosk-signing/release-signing.key ~/kiosk-signing/v0.1.8
+bash make-release.sh ~/kiosk-signing/release-signing.key ~/kiosk-signing/v0.1.9
 ```
 
 The publisher signs the exact canonical manifest using the encrypted private
@@ -153,14 +153,14 @@ new output directory outside the clone and use the actual version in app/web.py.
 It exports only committed app files, not configuration, Git history, or keys.
 
 Publish a normal (not draft or prerelease) GitHub release tagged at that same
-commit with the exact version, e.g. v0.1.8, and attach **manifest.json,
+commit with the exact version, e.g. v0.1.9, and attach **manifest.json,
 manifest.sig, spaceland-kiosk.tar.gz**. Using an authenticated GitHub CLI on
 the signing workstation is optional:
 
 ```bash
-gh release create v0.1.8 \
-  ~/kiosk-signing/v0.1.8/{manifest.json,manifest.sig,spaceland-kiosk.tar.gz} \
-  --target "$(git rev-parse HEAD)" --title "v0.1.8" --notes "Reviewed kiosk release"
+gh release create v0.1.9 \
+  ~/kiosk-signing/v0.1.9/{manifest.json,manifest.sig,spaceland-kiosk.tar.gz} \
+  --target "$(git rev-parse HEAD)" --title "v0.1.9" --notes "Reviewed kiosk release"
 ```
 
 On the Pi, select **Update application**. Only a strictly newer stable signed

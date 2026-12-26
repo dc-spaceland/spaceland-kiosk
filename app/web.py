@@ -7,7 +7,7 @@ from flask import Flask, abort, make_response, redirect, render_template, reques
 from werkzeug.middleware.proxy_fix import ProxyFix
 from common import AUTH, CONTROL, STATE, rpc, hostname_aliases
 
-APP_VERSION="0.1.8"
+APP_VERSION="0.1.9"
 DB=STATE/"web/sessions.db"
 COOKIE="sk_session"
 app=Flask(__name__)
