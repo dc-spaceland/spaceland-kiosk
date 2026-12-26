@@ -76,11 +76,28 @@ class ProvisionTests(unittest.TestCase):
         self.assertFalse(provision.safe_display_config(good + "C  autologin-user=pi\n"))
         self.assertFalse(provision.safe_display_config(good.replace("autologin-session=rpd-labwc", "")))
 
-    def test_error_page_escapes_hostname_and_address(self):
+    @staticmethod
+    def display_module():
         path = Path(__file__).resolve().parents[1] / "platform" / "provision-display.py"
         spec = importlib.util.spec_from_file_location("provision_display", path)
         display = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(display)
+        return display
+
+    def test_display_waits_for_readiness(self):
+        display = self.display_module()
+        with patch.object(display, "provisioned", side_effect=[False, False, True]), \
+             patch.object(display, "init_failed", return_value=False), \
+             patch.object(display.time, "sleep"):
+            self.assertTrue(display.wait_for_provisioning())
+        with patch.object(display, "provisioned", return_value=False), \
+             patch.object(display, "init_failed", return_value=True):
+            self.assertFalse(display.wait_for_provisioning())
+        with patch.object(display, "provisioned", return_value=False):
+            self.assertFalse(display.wait_for_provisioning(timeout=0))
+
+    def test_error_page_escapes_hostname_and_address(self):
+        display = self.display_module()
         self.assertIn("&lt;bad&gt;", display.error_page("<bad>", "192.0.2.1"))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
