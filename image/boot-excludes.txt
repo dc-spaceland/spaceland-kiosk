@@ -1,0 +1,10 @@
+/user-data
+/meta-data
+/network-config
+/ssh
+/ssh.txt
+/userconf
+/userconf.txt
+/firstrun.sh
+/custom.toml
+/wpa_supplicant.conf
