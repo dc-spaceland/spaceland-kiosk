@@ -1,9 +1,10 @@
 """Root-only socket-activated management broker. No arbitrary commands."""
 import datetime, fcntl, grp, json, os, pwd, socket, subprocess, sys, uuid
-from common import CONFIG, UPDATE, RENAME, LOCK, atomic_json, read_json, request, peer_uid, validate_url, validate_rotation, validate_hostname
+from common import CONFIG, UPDATE, RENAME, LOCK, SCHEDULE, SCHEDULE_STATE, atomic_json, read_json, request, peer_uid, validate_url, validate_rotation, validate_hostname, validate_schedule, schedule_settings, utc_now, boot_id
 SYSTEMCTL="/usr/bin/systemctl"
 SERVICE="spaceland-kiosk-display.service"
 UPDATE_SERVICE="spaceland-kiosk-os-update.service"
+SCHEDULE_TIMER="spaceland-kiosk-schedule.timer"
 REBOOT_TIMER="spaceland-kiosk-reboot.timer"
 REBOOT_SERVICE="spaceland-kiosk-reboot.service"
 RENAME_SCRIPT="/opt/spaceland-kiosk/current/app/hostname_change.py"
@@ -24,7 +25,28 @@ def unit_state(unit):
 def update_state():
     info=read_json(UPDATE,{"state":"never","message":"No OS update requested."})
     if info.get("state") in ("queued","running") and unit_state(UPDATE_SERVICE) not in ("activating","active","deactivating","reloading"):
-        return {"state":"interrupted","message":"Previous update did not report completion.","time":info.get("time")}
+        return {**info,"state":"interrupted","message":"Previous update did not report completion."}
+    return info
+
+def update_busy():
+    return unit_state(UPDATE_SERVICE) in ("activating","active","deactivating","reloading")
+
+def queue_update(source="manual", occurrence=None, auto_reboot=False):
+    info={"state":"queued","message":"OS update queued.","time":utc_now(),
+          "source":source,"boot_id":boot_id(),"auto_reboot":auto_reboot}
+    if occurrence:
+        info["occurrence"]=occurrence
+    atomic_json(UPDATE,info)
+    try:
+        run([SYSTEMCTL,"--no-block","start",UPDATE_SERVICE])
+    except (OSError,subprocess.SubprocessError):
+        atomic_json(UPDATE,{**info,"state":"failed","message":"Could not start update service."})
+        raise
+
+def schedule_status():
+    info=read_json(SCHEDULE_STATE,{"state":"never"})
+    if info.get("state") in ("claimed","queued","running") and not update_busy():
+        info={**info,"state":"interrupted","message":"Scheduled update did not report completion."}
     return info
 
 def reboot_pending():
@@ -47,6 +69,8 @@ def status():
     pending=reboot_pending()
     return {"ok":True,"url":cfg.get("url"),"rotation":cfg.get("rotation","normal"),"browser":browser,"update":update_state(),
             "reboot_pending":pending,"hostname_change":rename_state(pending),
+            "schedule":schedule_settings(),"schedule_status":schedule_status(),
+            "scheduler_available":unit_state(SCHEDULE_TIMER)=="active",
             "reboot_required":os.path.exists("/run/reboot-required")}
 
 def dispatch(data):
@@ -54,20 +78,31 @@ def dispatch(data):
     if action=="status" and set(data)=={"action"}:
         return status()
     fields={"set_url":("url",validate_url),"set_rotation":("rotation",validate_rotation)}
-    if type(action) is not str or action not in (*fields,"set_hostname","restart","reboot","update"):
+    if type(action) is not str or action not in (*fields,"set_hostname","set_schedule","restart","reboot","update"):
         raise ValueError("Unsupported operation.")
     field=fields.get(action)
-    expected={"action",field[0]} if field else ({"action","hostname"} if action=="set_hostname" else {"action"})
+    if action=="set_schedule":
+        expected={"action","enabled","weekday","time","auto_reboot"}
+    else:
+        expected={"action",field[0]} if field else ({"action","hostname"} if action=="set_hostname" else {"action"})
     if set(data)!=expected: raise ValueError("Invalid operation arguments.")
     value=field[1](data[field[0]]) if field else None
     hostname=validate_hostname(data["hostname"]) if action=="set_hostname" else None
+    schedule=validate_schedule(data["enabled"],data["weekday"],data["time"],data["auto_reboot"]) if action=="set_schedule" else None
     with open(LOCK,"a") as lock:
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError: return {"ok":False,"message":"Another operation is in progress."}
-        if unit_state(UPDATE_SERVICE) in ("activating","active","deactivating","reloading"):
+        if update_busy():
             return {"ok":False,"message":"An OS update is in progress."}
         if reboot_pending():
             return {"ok":False,"message":"A reboot has already been queued."}
+        if action=="set_schedule":
+            if schedule["enabled"] and unit_state(SCHEDULE_TIMER)!="active":
+                return {"ok":False,"message":"Scheduler timer is not active. Install the scheduler migration first."}
+            previous=schedule_settings()
+            if any(previous.get(key)!=value for key,value in schedule.items()):
+                atomic_json(SCHEDULE,{**schedule,"revision":uuid.uuid4().hex,"created_at":utc_now()})
+            return {"ok":True,"message":"Automatic OS update schedule saved."}
         if action=="set_hostname":
             if hostname==socket.gethostname().lower():
                 return {"ok":True,"message":"Hostname is unchanged."}
@@ -95,11 +130,7 @@ def dispatch(data):
             kioskctl("--no-block","restart",SERVICE)
             return {"ok":True,"message":"Browser restart requested."}
         if action=="update":
-            atomic_json(UPDATE,{"state":"queued","message":"OS update queued.","time":datetime.datetime.now(datetime.timezone.utc).isoformat()})
-            try: run([SYSTEMCTL,"--no-block","start",UPDATE_SERVICE])
-            except subprocess.SubprocessError:
-                atomic_json(UPDATE,{"state":"failed","message":"Could not start update service."})
-                raise
+            queue_update()
             return {"ok":True,"message":"OS update queued. Check the dashboard for progress."}
         run(["/usr/bin/systemd-run","--quiet","--unit=spaceland-kiosk-reboot",
              "--on-active=5s",SYSTEMCTL,"reboot"])
@@ -112,7 +143,7 @@ def main():
         try:
             if peer_uid(conn)==pwd.getpwnam("sk-web").pw_uid:
                 data=request(conn); action=data.get("action","unknown")
-                if type(action) is not str or action not in ("status","set_url","set_rotation","set_hostname","restart","reboot","update"):
+                if type(action) is not str or action not in ("status","set_url","set_rotation","set_hostname","set_schedule","restart","reboot","update"):
                     action="unknown"
                 result=dispatch(data)
         except ValueError as exc:

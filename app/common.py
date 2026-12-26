@@ -1,4 +1,5 @@
 """Small shared local-only contracts for the v0.1 prototype."""
+import datetime
 import json
 import os
 import re
@@ -12,11 +13,32 @@ STATE=Path("/var/lib/spaceland-kiosk")
 CONFIG=STATE/"config.json"
 UPDATE=STATE/"update.json"
 RENAME=STATE/"hostname-change.json"
+SCHEDULE=STATE/"schedule.json"
+SCHEDULE_STATE=STATE/"schedule-state.json"
+SCHEDULE_DEFAULT={"enabled":False,"weekday":0,"time":"03:00","auto_reboot":False}
 LOCK=Path("/run/lock/spaceland-kiosk.lock")
 AUTH="/run/spaceland-kiosk-auth.sock"
 CONTROL="/run/spaceland-kiosk-control.sock"
 MAX_REQUEST=16384
 ROTATIONS=("normal","90","180","270")
+
+def validate_schedule(enabled, weekday, clock, auto_reboot):
+    if type(enabled) is not bool or type(auto_reboot) is not bool:
+        raise ValueError("Invalid update schedule options.")
+    if type(weekday) is not str or weekday not in tuple(str(n) for n in range(7)):
+        raise ValueError("Select a day of the week.")
+    if type(clock) is not str or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",clock):
+        raise ValueError("Enter a valid 24-hour time.")
+    return {"enabled":enabled,"weekday":int(weekday),"time":clock,"auto_reboot":auto_reboot}
+
+def schedule_settings():
+    return read_json(SCHEDULE,dict(SCHEDULE_DEFAULT))
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+def boot_id():
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 def validate_rotation(value):
     if type(value) is not str or value not in ROTATIONS:

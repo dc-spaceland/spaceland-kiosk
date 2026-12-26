@@ -1,0 +1,11 @@
+[Unit]
+Description=Check local Spaceland Kiosk update schedule
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/spaceland-kiosk/current/app/schedule.py
+TimeoutStartSec=30
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes

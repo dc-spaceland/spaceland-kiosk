@@ -1,6 +1,6 @@
 # Spaceland Kiosk — hardware-test repository
 
-Current application: v0.1.6. This is a development prototype, not a production image.
+Current application: v0.1.7. This is a development prototype, not a production image.
 
 This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
 
@@ -13,6 +13,7 @@ This package installs the first administration prototype onto the **already prep
 - Confirmed hostname change and reboot from System. Updates the OS hostname, Debian local hosts mapping, DHCPv4 hostname settings for saved Ethernet/Wi-Fi DHCP profiles, and HTTPS certificate (retains the private key).
 - Status for the browser user service, CPU, RAM, temperature, uptime and free root storage.
 - Manual APT OS/Chromium update, using existing package sources. This checks available space and dpkg state, simulates a regular upgrade, refuses proposed removals/downgrades, preserves existing package configuration files, and restarts the browser if its package changed. No automatic reboot. Status is recorded and shown on the dashboard. This is not yet the application-release update mechanism.
+- Weekly scheduled OS updates, disabled initially; suggested Monday 03:00 in device local time. Optional auto-reboot only after a successful scheduled update if `/run/reboot-required` exists. Scheduled and manual updates use the same APT worker and exclusive lock.
 - Root-owned application code and configuration, fixed privileged operation allowlist, separate unprivileged web and display users, CSRF-protected actions and time-limited sessions.
 
 The existing LightDM, labwc, cursor hiding, DNS/DHCP, profile and graphical autostart remain untouched. Chromium's existing kiosk flags and profile are retained. The installer adds a managed Chromium policy disabling its password manager; it does not erase existing passwords or cookies. No extension, native messaging, exposed DevTools port, or browser TLS bypass.
@@ -43,6 +44,8 @@ git pull --ff-only
 sudo apt-get install --no-install-recommends wlr-randr
 sudo apt-get clean
 sudo bash update.sh
+# One-time scheduler platform migration for v0.1.7 and later:
+sudo bash install-scheduler.sh
 ```
 
 The updater exports the checked-out Git commit into a root-owned release under /opt/spaceland-kiosk/releases, switches the current symlink, restarts the web service, and checks the local setup page. It restarts the display only if the Chromium launcher, output rotation helper or shared code changed. It preserves the previous release, configuration, sessions, certificates, Chromium profile, and OS settings. If startup fails its rollback restores the previous application. This is for trusted, manually reviewed development revisions only, not a production automatic-update mechanism.
@@ -96,6 +99,33 @@ sudo openssl x509 -in /etc/spaceland-kiosk/tls/server.crt -noout -sha256 -finger
 sudo journalctl -u spaceland-kiosk-reboot.service -n 80 --no-pager
 ```
 
+## Scheduled OS updates
+
+Under **Software updates → Automatic OS updates**, choose a weekday and
+device-local time. Scheduling is disabled initially and defaults to Monday
+03:00, automatic reboot off. The scheduler timer is installed automatically
+on new test installations; existing installations need the one-time
+`install-scheduler.sh` migration after deploying the application.
+
+The minute timer claims each weekly occurrence once, including across
+reboots and repeated DST hours. A nonexistent DST time shifts to the first
+valid local minute. A busy device can start within 30 minutes of the scheduled
+slot; missed windows are reported rather than caught up later.
+APT uses its normal bounded network retries. Failed jobs are recorded, not
+automatically rerun. Manual updates never reboot. A scheduled update reboots
+only if explicitly opted in, the update succeeds, and the OS has
+`/run/reboot-required`. Kernel-version inference and signed application-release
+updates remain future work.
+
+For a hardware test, configure an unused slot a few minutes in the future,
+disable automatic reboot, sign out and confirm the scheduled job runs.
+Disable the temporary schedule afterward or set the intended weekly time.
+
+```bash
+systemctl list-timers spaceland-kiosk-schedule.timer --no-pager
+sudo journalctl -u spaceland-kiosk-schedule.service -u spaceland-kiosk-os-update.service -n 80 --no-pager
+```
+
 ## Hardware test sequence
 
 1. Confirm install exits successfully and the monitor shows its hostname, IP and fingerprint.
@@ -132,7 +162,7 @@ For display-only recovery, run `sudo bash restore-display.sh`. This restores the
 
 ## Deferred scope
 
-- Scheduled automatic OS and application updates, signed application release installation/rollback.
+- Signed application releases, manual/scheduled application updates, kernel-version reboot inference, and rollback.
 - First-boot per-device hostname and account provisioning, mass-deployment image creation, per-device credentials/certificates and certificate rotation, full replication hygiene.
 - Additional display controls (zoom/refresh, clearing/resetting browser state) and error recovery behavior beyond the proven service crash restart.
 - Full feature acceptance, security review, power interruption testing, sustained idle display testing and 8 GB production-image size verification.

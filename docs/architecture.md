@@ -33,7 +33,11 @@ hardware-test prototype, not a complete image-building system.
 - Runtime state, local certificates, account credentials and browser profiles
   are stored on the device outside the source repository.
 - Manual package updates use existing APT sources, reject proposed package
-  removals and downgrades, avoid automatic reboot, and record status.
+  removals and downgrades, avoid automatic reboot on manual runs, and record status.
+- A one-minute systemd timer checks the saved local weekly OS update schedule;
+  a durable occurrence claim prevents duplicate runs and uses the same APT
+  worker and lock as manual updates. Missed 30-minute windows are skipped.
+  Reboot after successful scheduled updates requires opt-in and the OS reboot marker.
 - Development application deployment uses reviewed Git commits staged in
   root-owned release directories. The previous application is retained
   for rollback. Public source download needs no GitHub credentials.

@@ -1,5 +1,5 @@
 [Unit]
-Description=Spaceland Kiosk manual OS update
+Description=Spaceland Kiosk OS update
 
 [Service]
 Type=oneshot
