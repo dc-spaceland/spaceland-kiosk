@@ -258,6 +258,39 @@ def verify_existing(kiosk, web):
     print("PASS: existing configuration, web directory and TLS identity.", flush=True)
 
 
+def grow_root_filesystem():
+    """Expand partition 2 on the sealed 6-GiB image, then its ext4 filesystem."""
+    root = Path(command("/usr/bin/findmnt", "-n", "-o", "SOURCE", "/").strip()).resolve()
+    require(root.parent == Path("/dev") and root.is_block_device(),
+            "Root filesystem is not a supported direct block partition.")
+    number = (Path("/sys/class/block") / root.name / "partition").read_text().strip()
+    parent = command("/usr/bin/lsblk", "-ndo", "PKNAME", str(root)).strip()
+    require(number == "2" and re.fullmatch(r"[a-zA-Z0-9_-]+", parent) is not None,
+            "Unexpected root partition layout.")
+    disk = Path("/dev") / parent
+    require(disk.is_block_device(), "Root disk is not available.")
+    result = subprocess.run(["/usr/bin/growpart", str(disk), number],
+                            capture_output=True, text=True, timeout=60,
+                            env={**os.environ, "LC_ALL": "C"})
+    require(result.returncode == 0 or (result.returncode == 1 and
+            "NOCHANGE:" in result.stdout + result.stderr),
+            "Root partition expansion failed. Check growpart on the device.")
+    command("/usr/sbin/resize2fs", str(root), timeout=90)
+    print("PASS: root filesystem expanded to the available card space.", flush=True)
+
+
+def configure_hosts(host):
+    path = Path("/etc/hosts")
+    safe_path(path)
+    lines = []
+    for line in path.read_text().splitlines():
+        if line.split("#", 1)[0].split()[:1] == ["127.0.1.1"]:
+            continue
+        lines.append(line)
+    lines.append("127.0.1.1\t" + host)
+    atomic_write(path, ("\n".join(lines) + "\n").encode())
+
+
 def make_tls(host):
     import psutil
     TLS.mkdir(mode=0o700, exist_ok=True)
@@ -323,6 +356,8 @@ def boot():
         require(PENDING.read_bytes() == SEAL, "Image was not explicitly sealed; refusing initialization.")
         verify_cloud()
         safe_path(STATE, directory=True)
+        grow_root_filesystem()
+        configure_hosts(host)
         profiles = list(dhcp_profiles())
         configure_dhcp(profiles)
         # Let the normal OS provisioner generate its SSH host identity first.
