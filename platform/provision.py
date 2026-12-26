@@ -3,6 +3,7 @@
 check: read-only preflight on an existing kiosk.
 adopt: record an already provisioned kiosk, without replacing settings or keys.
 boot: initialize only an explicitly sealed image; otherwise require its marker.
+display-check: prevent automatic graphical login to a privileged account.
 Never log cloud-init inputs, local password hashes or private keys.
 """
 import datetime
@@ -131,6 +132,35 @@ def verify_accounts():
         require(int(fields[2]) + int(fields[4]) >= today, "pi password has expired.")
     print("PASS: pi administrator has a usable password; kiosk account is locked.", flush=True)
     return kiosk, web
+
+
+def safe_display_config(text):
+    """LightDM --show-config prefixes settings with their source identifiers."""
+    def values(key):
+        return re.findall(r"^\s*(?:[A-Za-z]+\s+)?"+re.escape(key)+r"\s*=\s*([^\r\n]*)",
+                          text, flags=re.MULTILINE)
+    def only(key, expected):
+        found = values(key)
+        return bool(found) and all(v.strip() == expected for v in found)
+    return (only("autologin-user", "kiosk") and only("user-session", "rpd-labwc")
+            and only("autologin-session", "rpd-labwc"))
+
+
+def verify_display():
+    kiosk = pwd.getpwnam("kiosk")
+    privileged = {g.gr_gid for g in grp.getgrall()
+                  if g.gr_name in ("sudo", "root", "shadow", "adm")}
+    require(kiosk.pw_uid != 0 and not privileged.intersection(
+        os.getgrouplist("kiosk", kiosk.pw_gid)), "Display account has administrative privileges.")
+    status = command("/usr/bin/passwd", "-S", "kiosk").split()
+    require(len(status) >= 2 and status[1] == "L", "Display account is not password-locked.")
+    # LightDM on Raspberry Pi OS may print its effective settings to stderr.
+    result = subprocess.run(["/usr/sbin/lightdm", "--show-config"],
+                            capture_output=True, text=True, timeout=15,
+                            env={**os.environ, "LC_ALL": "C"})
+    require(result.returncode == 0 and safe_display_config(result.stdout + "\n" + result.stderr),
+            "LightDM must autologin only the kiosk account using rpd-labwc.")
+    print("PASS: graphical auto-login is restricted to the kiosk account.", flush=True)
 
 
 def dhcp_profiles():
@@ -315,7 +345,11 @@ def boot():
 def main():
     require(os.geteuid() == 0, "Run as root.")
     args = sys.argv[1:]
-    require(args in (["check"], ["adopt"], ["boot"]), "Use check, adopt or boot.")
+    require(args in (["check"], ["adopt"], ["boot"], ["display-check"]),
+            "Use check, adopt, boot or display-check.")
+    if args == ["display-check"]:
+        verify_display()
+        return
     if args == ["check"]:
         machine, host, kiosk, web, _ = preflight()
         verify_existing(kiosk, web)
