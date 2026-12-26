@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.db
+*.db-*
+*.sqlite*
+*.tar.gz
+*.img
+*.log
+config.local.json

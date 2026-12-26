@@ -1,2 +1,110 @@
-# spaceland-kiosk
-Lightweight Chromium kiosk administration for Raspberry Pi OS.
+# Spaceland Kiosk — hardware-test repository
+
+Current application: v0.1.2. This is a development prototype, not a production image.
+
+This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
+
+## What is included
+
+- HTTPS dashboard served by nginx and a small Flask application. Sign in using the existing local `pi` password; verification is delegated over a Unix-domain socket to the tested PAM helper. The web application user cannot read /etc/shadow.
+- Local setup screen at startup when no URL is configured, displaying hostname, live IP addresses and certificate fingerprint. It auto-refreshes every eight seconds. HTTP listens on loopback only and exposes no administrative actions.
+- Save an HTTP/HTTPS URL and restart the existing display service. Clear the URL to return to setup. Independent restart and reboot controls.
+- Status for the browser user service, CPU, RAM, temperature, uptime and free root storage.
+- Manual APT OS/Chromium update, using existing package sources. This checks available space and dpkg state, simulates a regular upgrade, refuses proposed removals/downgrades, preserves existing package configuration files, and restarts the browser if its package changed. No automatic reboot. Status is recorded and shown on the dashboard. This is not yet the application-release update mechanism.
+- Root-owned application code and configuration, fixed privileged operation allowlist, separate unprivileged web and display users, CSRF-protected actions and time-limited sessions.
+
+The existing LightDM, labwc, cursor hiding, DNS/DHCP, profile and graphical autostart remain untouched. Chromium's existing kiosk flags and profile are retained. The installer adds a managed Chromium policy disabling its password manager; it does not erase existing passwords or cookies. No extension, native messaging, exposed DevTools port, or browser TLS bypass.
+
+## Git development workflow
+
+Clone the public repository as the normal Pi administrator. Install Git and its required dependencies if it is not already installed:
+
+```bash
+sudo apt-get update
+sudo apt-get install --no-install-recommends git
+sudo apt-get clean
+```
+
+Clone using HTTPS (no GitHub account or deploy key is needed for a public repository):
+
+```bash
+cd ~
+git clone https://github.com/dc-spaceland/spaceland-kiosk.git
+```
+
+For the **existing hardware-test Pi**, do not reinstall the service. Deploy the committed application:
+
+```bash
+cd ~/spaceland-kiosk
+git pull --ff-only
+sudo bash update.sh
+```
+
+The updater exports the checked-out Git commit into a root-owned release under /opt/spaceland-kiosk/releases, switches the current symlink, restarts the web service, and checks the local setup page. It restarts the display only if the Chromium launcher/shared code changed. It preserves the previous release, configuration, sessions, certificates, Chromium profile, and OS settings. If startup fails its rollback restores the previous application. This is for trusted, manually reviewed development revisions only, not a production automatic-update mechanism.
+
+Updates currently cover **application files only**. Changes to platform units, PAM, nginx, dependencies, or persistent-state schema require a separately documented migration. Never deploy unreviewed commits using sudo. There is no automated pruning of old development releases yet.
+
+## Installation on a prepared but not yet installed test Pi
+
+From the Git clone:
+
+```bash
+sudo bash install.sh
+```
+
+The installer checks for the earlier hardware test, existing service conflicts and at least 2 GiB of free root space. It installs only the needed packages (no recommends), generates a unique self-signed TLS certificate, validates nginx, starts the admin web application, and confirms the local setup screen returns HTTP 200. Only then does it back up and replace the tested Chromium display service and restart it. Do not run the installer on a production kiosk or rerun a failed install without reviewing the error.
+
+The certificate is valid for one year. It includes the current hostname, locally discovered DNS search domains and currently assigned non-link-local IPs. It does not automatically regenerate if these change in v0.1.2. Always independently verify the certificate fingerprint before trusting it. On the monitor and in the install output, verify the same SHA-256 fingerprint:
+
+```bash
+sudo openssl x509 -in /etc/spaceland-kiosk/tls/server.crt -noout -sha256 -fingerprint
+```
+
+On your maintenance workstation, inspect the presented certificate in the browser, compare its SHA-256 fingerprint and trust this specific certificate only if it matches. Use the hostname rather than an IP where possible. Certificate issuance/renewal for production imaging is a later step.
+
+## Hardware test sequence
+
+1. Confirm install exits successfully and the monitor shows its hostname, IP and fingerprint.
+2. From another machine, open `https://test-kiosk.example.test/` (or the actual hostname). Verify the certificate, then attempt a wrong password and sign in with the local pi password. Check unauthorized kiosk username is rejected. Do not share credentials in test reports.
+3. Set a known working destination URL from your network. Confirm Chromium changes on the monitor and the URL remains in the dashboard.
+4. Restart browser independently and confirm the page comes back. Reboot from the dashboard and confirm it starts at the saved destination.
+5. Blank the URL, save, and check the local setup screen appears again. Confirm cursor hiding and display behavior remain as previously tested.
+6. After those checks pass, test manual OS update during a maintenance window. Confirm dashboard status, check the update journal, and confirm the display still works. The update intentionally does not automatically restart the whole Pi.
+
+The first five checks should be completed before launching the OS update.
+
+## Diagnostics
+
+```bash
+systemctl status nginx spaceland-kiosk-web.service spaceland-kiosk-auth.socket spaceland-kiosk-control.socket --no-pager
+sudo journalctl -u spaceland-kiosk-web.service -n 50 --no-pager
+sudo journalctl -u 'spaceland-kiosk-auth@*' -u 'spaceland-kiosk-control@*' -n 50 --no-pager
+sudo journalctl -u spaceland-kiosk-os-update.service -n 80 --no-pager
+df -h /
+sudo apt-get check
+```
+
+Display service:
+
+```bash
+KIOSK_UID=$(id -u kiosk)
+sudo -u kiosk -H env XDG_RUNTIME_DIR="/run/user/$KIOSK_UID" \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$KIOSK_UID/bus" \
+  systemctl --user status spaceland-kiosk-display.service --no-pager
+```
+
+For display-only recovery, run `sudo bash restore-display.sh`. This restores the backed-up known-good Chromium test display unit; it preserves installed management packages and data. Do not use the admin controls while the original display service is restored, because they can save configuration that the old service does not consume. If the installer stopped before replacing the display service, no restoration is needed. If it failed after installing backend files, retain the error output and seek guidance before attempting cleanup or reinstalling. To disable management access while troubleshooting, stop nginx and the administration service/sockets; do not interrupt a running APT update.
+
+## Deferred scope
+
+- Scheduled automatic OS and application updates, signed application release installation/rollback.
+- First-boot per-device hostname and account provisioning, mass-deployment image creation, per-device credentials/certificates and certificate rotation, full replication hygiene.
+- Additional display controls (zoom/refresh, clearing/resetting browser state) and error recovery behavior beyond the proven service crash restart.
+- Full feature acceptance, security review, power interruption testing, sustained idle display testing and 8 GB production-image size verification.
+
+URL changes use ordinary service restarts rather than a browser extension. The release is for a trusted management network and test device only. Python/shell syntax checks and six core tests passed; the socket integration test was skipped because the build environment prohibits Unix sockets. Flask/nginx/PAM behavior on the physical Pi must be verified. The installer performs dependency and local setup-page checks on the Pi itself.
+
+
+## Design records
+
+See [architecture](docs/architecture.md) for the current implementation and general roadmap. Historical internal planning documents are not part of this public repository.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Spaceland Kiosk manual OS update
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/spaceland-kiosk/current/app/update.py
+TimeoutStartSec=infinity
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,13 @@
+[Unit]
+Description=Spaceland Kiosk Display
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/spaceland-kiosk/current/app/launch.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Spaceland Kiosk control request
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/spaceland-kiosk/current/app/control.py
+User=root
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=30
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
