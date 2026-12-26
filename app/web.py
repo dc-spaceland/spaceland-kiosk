@@ -1,5 +1,5 @@
 """Server-rendered HTTPS administration MVP. No root access."""
-import hashlib, ipaddress, os, secrets, socket, sqlite3, time
+import base64, hashlib, ipaddress, os, secrets, socket, sqlite3, time
 from pathlib import Path
 from urllib.parse import urlsplit
 import psutil
@@ -7,10 +7,21 @@ from flask import Flask, abort, make_response, redirect, render_template, reques
 from werkzeug.middleware.proxy_fix import ProxyFix
 from common import AUTH, CONTROL, STATE, rpc, hostname_aliases
 
-APP_VERSION="0.1.2"
+APP_VERSION="0.1.3"
 DB=STATE/"web/sessions.db"
 COOKIE="sk_session"
 app=Flask(__name__)
+# Embed the small original logo from a local asset. The same markup also
+# works on the loopback setup screen, whose HTTP routes intentionally permit
+# only the setup page and its stylesheet. No extra route or external request.
+BRAND_LOGO="data:image/webp;base64,"+base64.b64encode(
+    (Path(__file__).resolve().parent/"static/starman.webp").read_bytes()
+).decode("ascii")
+
+@app.context_processor
+def brand_context():
+    return {"brand_logo":BRAND_LOGO,"app_version":APP_VERSION}
+
 app.config["MAX_CONTENT_LENGTH"]=16384
 app.wsgi_app=ProxyFix(app.wsgi_app,x_for=1,x_proto=1)
 def db():

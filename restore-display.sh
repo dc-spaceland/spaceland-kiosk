@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo "Run as root."; exit 1; }
 display=/home/kiosk/.config/systemd/user/spaceland-kiosk-display.service
-backup="${display}.pre-admin-0.1.2"
+backup="${display}.pre-admin-0.1.3"
 [[ -f "$backup" ]] || { echo "No original display backup. The installer may not have reached that step."; exit 1; }
 cp -a "$backup" "$display"
 uid=$(id -u kiosk)

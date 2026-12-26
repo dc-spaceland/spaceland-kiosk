@@ -89,7 +89,7 @@ trap cleanup EXIT
 # credentials or a locally modified/dirty tree into the root-owned app.
 git_as_user archive --format=tar "$COMMIT" app | tar -xf - -C "$STAGE" --no-same-owner --no-same-permissions
 [[ -z "$(find "$STAGE" -type l -print -quit)" ]] || fail "Unexpected application symlink."
-for rel in web.py common.py auth.py control.py update.py launch.py templates/login.html templates/dashboard.html templates/setup.html static/style.css; do
+for rel in web.py common.py auth.py control.py update.py launch.py templates/login.html templates/dashboard.html templates/setup.html templates/_brand.html static/style.css static/starman.webp; do
     [[ -f "$STAGE/app/$rel" ]] || fail "Missing app file: $rel"
 done
 chown -R root:root "$STAGE"

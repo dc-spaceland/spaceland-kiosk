@@ -1,6 +1,6 @@
 # Spaceland Kiosk — hardware-test repository
 
-Current application: v0.1.2. This is a development prototype, not a production image.
+Current application: v0.1.3. This is a development prototype, not a production image.
 
 This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
 
@@ -54,7 +54,7 @@ sudo bash install.sh
 
 The installer checks for the earlier hardware test, existing service conflicts and at least 2 GiB of free root space. It installs only the needed packages (no recommends), generates a unique self-signed TLS certificate, validates nginx, starts the admin web application, and confirms the local setup screen returns HTTP 200. Only then does it back up and replace the tested Chromium display service and restart it. Do not run the installer on a production kiosk or rerun a failed install without reviewing the error.
 
-The certificate is valid for one year. It includes the current hostname, locally discovered DNS search domains and currently assigned non-link-local IPs. It does not automatically regenerate if these change in v0.1.2. Always independently verify the certificate fingerprint before trusting it. On the monitor and in the install output, verify the same SHA-256 fingerprint:
+The certificate is valid for one year. It includes the current hostname, locally discovered DNS search domains and currently assigned non-link-local IPs. It does not automatically regenerate if these change in v0.1.3. Always independently verify the certificate fingerprint before trusting it. On the monitor and in the install output, verify the same SHA-256 fingerprint:
 
 ```bash
 sudo openssl x509 -in /etc/spaceland-kiosk/tls/server.crt -noout -sha256 -fingerprint
