@@ -1,0 +1,73 @@
+"""Provisioning preflight logic and first-boot guards; no live credentials."""
+import importlib.util
+import socket
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location(
+    "provision", Path(__file__).resolve().parents[1] / "platform" / "provision.py")
+provision = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(provision)
+
+
+class ProvisionTests(unittest.TestCase):
+    def test_hostname(self):
+        for name in ("test-kiosk-1", "a", "pi-123", "a" * 63):
+            self.assertTrue(provision.valid_hostname(name))
+        for name in ("", "raspberrypi", "kiosk-unconfigured", "localhost", "spaceland-kiosk",
+                     "1", "A", "-bad", "bad-", "bad.name", "bad name", "a" * 64):
+            self.assertFalse(provision.valid_hostname(name))
+
+    def test_cloud_init_completion(self):
+        self.assertTrue(provision.status_ok(0, {"status": "done", "errors": []}))
+        self.assertTrue(provision.status_ok(2, {"status": "done", "errors": [],
+                                                 "extended_status": "degraded done"}))
+        self.assertFalse(provision.status_ok(1, {"status": "done", "errors": []}))
+        self.assertFalse(provision.status_ok(0, {"status": "running", "errors": []}))
+        self.assertFalse(provision.status_ok(2, {"status": "done", "errors": ["failure"]}))
+
+    def test_tls_san_filters_unusable_addresses(self):
+        addrs = {"eth0": [SimpleNamespace(family=socket.AF_INET, address="192.0.2.100"),
+                          SimpleNamespace(family=socket.AF_INET6, address="fe80::1%eth0"),
+                          SimpleNamespace(family=socket.AF_INET, address="127.0.0.1")]}
+        result = provision.certificate_san(
+            "test-kiosk", "search example.test bad@domain\n", addrs)
+        self.assertEqual(result, "DNS:test-kiosk,DNS:test-kiosk.example.test,DNS:test-kiosk.local,IP:192.0.2.100")
+
+    def test_existing_device_retains_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "provisioned.json"
+            marker.touch()
+            with patch.multiple(provision, MARKER=marker, PENDING=root / "image-pending",
+                                READY=root / "ready"), \
+                 patch.object(provision, "identity", return_value=("id", "test-kiosk")), \
+                 patch.object(provision, "verify_accounts", return_value=(None, None)), \
+                 patch.object(provision, "verify_marker") as check, \
+                 patch.object(provision, "verify_existing"), \
+                 patch.object(provision, "make_tls") as tls, \
+                 patch.object(provision, "configure_dhcp") as dhcp, \
+                 patch.object(provision, "atomic_write") as write:
+                provision.boot()
+                check.assert_called_once_with("id")
+                tls.assert_not_called()
+                dhcp.assert_not_called()
+                write.assert_called_once_with(root / "ready", b"ready\n")
+
+    def test_missing_seal_never_initializes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(provision, MARKER=root / "provisioned.json",
+                                PENDING=root / "image-pending", READY=root / "ready"), \
+                 patch.object(provision, "identity", return_value=("id", "test-kiosk")), \
+                 patch.object(provision, "verify_accounts", return_value=(None, None)), \
+                 patch.object(provision, "make_tls") as tls:
+                with self.assertRaises(FileNotFoundError):
+                    provision.boot()
+                tls.assert_not_called()
+
+if __name__ == "__main__":
+    unittest.main()
