@@ -7,7 +7,7 @@ from flask import Flask, abort, make_response, redirect, render_template, reques
 from werkzeug.middleware.proxy_fix import ProxyFix
 from common import AUTH, CONTROL, STATE, rpc, hostname_aliases
 
-APP_VERSION="0.1.3"
+APP_VERSION="0.1.4"
 DB=STATE/"web/sessions.db"
 COOKIE="sk_session"
 app=Flask(__name__)
@@ -167,11 +167,12 @@ def action():
     if not s or not s["actor"]: return redirect(url_for("login"))
     if not csrf_valid(s): abort(403)
     a=request.form.get("action","")
-    if a not in ("set_url","restart","reboot","update"): abort(400)
+    if a not in ("set_url","set_rotation","restart","reboot","update"): abort(400)
     if a in ("reboot","update") and request.form.get("confirm")!="yes":
         return redirect(url_for("dashboard",notice="Confirm the requested operation first.",failed=1))
     payload={"action":a}
     if a=="set_url": payload["url"]=request.form.get("url","")
+    if a=="set_rotation": payload["rotation"]=request.form.get("rotation","")
     try: result=rpc(CONTROL,payload)
     except (OSError,ValueError): result={"ok":False,"message":"Control service unavailable."}
     return redirect(url_for("dashboard",notice=result.get("message","Operation requested."),failed=0 if result.get("ok") else 1))

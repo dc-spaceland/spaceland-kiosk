@@ -38,13 +38,15 @@ p { color: var(--muted); margin: .45rem 0 1rem; line-height: 1.5 }
 .metrics strong { font-size: 1.1rem; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
 form { margin: 12px 0 0 }
 .panel form + form { margin-top: 14px }
+.rotation-form { padding-top: 7px; border-top: 1px solid var(--border) }
+.rotation-form select { max-width: 320px }
 label { display: block; font-weight: 600; margin: 12px 0 7px }
-input:not([type="checkbox"]):not([type="hidden"]) {
+input:not([type="checkbox"]):not([type="hidden"]), select {
     width: 100%; min-height: 44px; background: var(--surface); color: var(--text);
     border: 1px solid #536c83; border-radius: 7px; padding: 11px 13px; font: inherit;
 }
 input::placeholder { color: #91a8be }
-input:focus, button:focus-visible, .return-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+input:focus, select:focus, button:focus-visible, .return-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
 input[type="checkbox"] { accent-color: var(--primary); width: 18px; height: 18px; flex: 0 0 18px; margin: 0 }
 .check { display: flex; align-items: center; gap: 9px; min-height: 28px; margin: 12px 0 }
 button, .return-button {
@@ -64,7 +66,6 @@ button:disabled { opacity: .5; cursor: not-allowed }
 .login-page { display: flex; align-items: center; justify-content: center; min-height: 100vh; min-height: 100dvh; padding: 24px 16px }
 .login-page .login { width: 100%; max-width: 440px; margin: 0; padding: 0 }
 .login .brand { flex-direction: column; justify-content: center; gap: 5px; text-align: center }
-.login .brand-mark { width: 126px; height: 126px }
 .login .wordmark { font-size: .88rem }
 .login .panel { padding: 28px; margin: 22px 0 0; box-shadow: 0 12px 35px #050b1260 }
 .login h1 { margin: 0 0 8px }
@@ -98,7 +99,6 @@ button:disabled { opacity: .5; cursor: not-allowed }
     header button { padding: 9px 12px }
 }
 @media (max-height: 520px) {
-    .login .brand-mark { width: 80px; height: 80px }
     .setup .brand-mark { width: 90px; height: 90px }
     .setup .certificate { margin-top: 12px }
 }

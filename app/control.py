@@ -1,6 +1,6 @@
 """Root-only socket-activated management broker. No arbitrary commands."""
 import datetime, fcntl, grp, json, os, pwd, socket, subprocess, sys, uuid
-from common import CONFIG, UPDATE, LOCK, atomic_json, read_json, request, peer_uid, validate_url
+from common import CONFIG, UPDATE, LOCK, atomic_json, read_json, request, peer_uid, validate_url, validate_rotation
 SYSTEMCTL="/usr/bin/systemctl"
 SERVICE="spaceland-kiosk-display.service"
 UPDATE_SERVICE="spaceland-kiosk-os-update.service"
@@ -32,7 +32,7 @@ def status():
         browser=dict(line.split("=",1) for line in raw.splitlines() if "=" in line)
     except (OSError,subprocess.SubprocessError):
         browser={}
-    return {"ok":True,"url":cfg.get("url"),"browser":browser,"update":update_state(),
+    return {"ok":True,"url":cfg.get("url"),"rotation":cfg.get("rotation","normal"),"browser":browser,"update":update_state(),
             "reboot_pending":unit_state(REBOOT_TIMER) in ("active","activating"),
             "reboot_required":os.path.exists("/run/reboot-required")}
 
@@ -40,9 +40,12 @@ def dispatch(data):
     action=data.get("action")
     if action=="status" and set(data)=={"action"}:
         return status()
-    if action not in ("set_url","restart","reboot","update"): raise ValueError("Unsupported operation.")
-    if set(data)!=({"action","url"} if action=="set_url" else {"action"}): raise ValueError("Invalid operation arguments.")
-    url=validate_url(data["url"]) if action=="set_url" else None
+    fields={"set_url":("url",validate_url),"set_rotation":("rotation",validate_rotation)}
+    if type(action) is not str or action not in (*fields,"restart","reboot","update"):
+        raise ValueError("Unsupported operation.")
+    field=fields.get(action)
+    if set(data)!=({"action",field[0]} if field else {"action"}): raise ValueError("Invalid operation arguments.")
+    value=field[1](data[field[0]]) if field else None
     with open(LOCK,"a") as lock:
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError: return {"ok":False,"message":"Another operation is in progress."}
@@ -50,12 +53,15 @@ def dispatch(data):
             return {"ok":False,"message":"An OS update is in progress."}
         if unit_state(REBOOT_TIMER) in ("active","activating"):
             return {"ok":False,"message":"A reboot has already been queued."}
-        if action=="set_url":
-            atomic_json(CONFIG,{"url":url},0o640,grp.getgrnam("kiosk").gr_gid)
+        if field:
+            cfg=read_json(CONFIG,{"url":None})
+            cfg[field[0]]=value
+            atomic_json(CONFIG,cfg,0o640,grp.getgrnam("kiosk").gr_gid)
+            label="URL" if action=="set_url" else "Display rotation"
             try: kioskctl("--no-block","restart",SERVICE)
             except (OSError,subprocess.SubprocessError):
-                return {"ok":False,"message":"URL saved, but restarting Chromium failed. Try Restart browser or reboot."}
-            return {"ok":True,"message":"URL saved. Browser restart requested."}
+                return {"ok":False,"message":f"{label} saved, but restarting Chromium failed. Try Restart browser or reboot."}
+            return {"ok":True,"message":f"{label} saved. Browser restart requested."}
         if action=="restart":
             kioskctl("--no-block","restart",SERVICE)
             return {"ok":True,"message":"Browser restart requested."}
@@ -77,7 +83,7 @@ def main():
         try:
             if peer_uid(conn)==pwd.getpwnam("sk-web").pw_uid:
                 data=request(conn); action=data.get("action","unknown")
-                if type(action) is not str or action not in ("status","set_url","restart","reboot","update"):
+                if type(action) is not str or action not in ("status","set_url","set_rotation","restart","reboot","update"):
                     action="unknown"
                 result=dispatch(data)
         except ValueError as exc:

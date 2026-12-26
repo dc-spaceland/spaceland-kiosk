@@ -8,6 +8,7 @@ SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail "Run sudo bash update.sh after git pull."
 [[ -L "$BASE/current" && -f "$BASE/current/app/web.py" ]] || fail "Kiosk admin is not installed."
+[[ -x /usr/bin/wlr-randr ]] || fail "Install wlr-randr first: sudo apt-get install --no-install-recommends wlr-randr"
 [[ -d "$SOURCE/.git" ]] || fail "Run from the Git clone."
 [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || fail "Run via sudo from your regular administrator account."
 # Read the clone as the invoking user, not root. No network access by the updater.
@@ -89,7 +90,7 @@ trap cleanup EXIT
 # credentials or a locally modified/dirty tree into the root-owned app.
 git_as_user archive --format=tar "$COMMIT" app | tar -xf - -C "$STAGE" --no-same-owner --no-same-permissions
 [[ -z "$(find "$STAGE" -type l -print -quit)" ]] || fail "Unexpected application symlink."
-for rel in web.py common.py auth.py control.py update.py launch.py templates/login.html templates/dashboard.html templates/setup.html templates/_brand.html static/style.css static/starman.webp; do
+for rel in web.py common.py auth.py control.py update.py launch.py display.py templates/login.html templates/dashboard.html templates/setup.html templates/_brand.html static/style.css static/starman.webp; do
     [[ -f "$STAGE/app/$rel" ]] || fail "Missing app file: $rel"
 done
 chown -R root:root "$STAGE"
@@ -102,7 +103,8 @@ printf '%s\n' "$COMMIT" > "$STAGE/GIT_COMMIT"
 # If platform files changed since the installer, an explicit migration is
 # required; this updater intentionally never rewrites systemd/nginx/PAM files.
 if ! cmp -s "$STAGE/app/launch.py" "$OLD_PATH/app/launch.py" || \
-   ! cmp -s "$STAGE/app/common.py" "$OLD_PATH/app/common.py"; then
+   ! cmp -s "$STAGE/app/common.py" "$OLD_PATH/app/common.py" || \
+   ! cmp -s "$STAGE/app/display.py" "$OLD_PATH/app/display.py"; then
     DISPLAY_CHANGED=1
 fi
 

@@ -15,6 +15,12 @@ LOCK=Path("/run/lock/spaceland-kiosk.lock")
 AUTH="/run/spaceland-kiosk-auth.sock"
 CONTROL="/run/spaceland-kiosk-control.sock"
 MAX_REQUEST=16384
+ROTATIONS=("normal","90","180","270")
+
+def validate_rotation(value):
+    if type(value) is not str or value not in ROTATIONS:
+        raise ValueError("Choose a valid display rotation.")
+    return value
 
 def hostname_aliases(hostname=None, resolv_text=None):
     """Accepted device names from the local hostname and DNS search domains."""

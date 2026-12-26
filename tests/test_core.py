@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch, Mock
 import common
 import control
+import display
 
 class CoreTest(unittest.TestCase):
     def test_urls(self):
@@ -55,15 +56,46 @@ class CoreTest(unittest.TestCase):
                 worker.join()
 
     def test_invalid_actions(self):
-        for req in ({"action":"run","command":"id"},{"action":"reboot","extra":True},{"action":"set_url","url":"file:///tmp/a"}):
+        for req in ({"action":"run","command":"id"},{"action":"reboot","extra":True},{"action":"set_url","url":"file:///tmp/a"},{"action":"set_rotation","rotation":"--off"},{"action":"set_rotation","rotation":90},{"action":"set_rotation","rotation":"90","extra":True}):
             with self.assertRaises(ValueError): control.dispatch(req)
 
     def test_save_restart(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(control,"LOCK",Path(directory)/"lock"), patch.object(control,"unit_state",return_value="inactive"), patch.object(control,"atomic_json") as save, patch.object(control,"kioskctl") as restart, patch.object(control.grp,"getgrnam",return_value=Mock(gr_gid=1001)):
+            with patch.object(control,"LOCK",Path(directory)/"lock"), patch.object(control,"unit_state",return_value="inactive"), patch.object(control,"read_json",return_value={"url":None,"rotation":"270"}) as read, patch.object(control,"atomic_json") as save, patch.object(control,"kioskctl") as restart, patch.object(control.grp,"getgrnam",return_value=Mock(gr_gid=1001)):
                 self.assertTrue(control.dispatch({"action":"set_url","url":"https://example.org/"})["ok"])
-                save.assert_called_once_with(control.CONFIG,{"url":"https://example.org/"},0o640,1001)
+                save.assert_called_once_with(control.CONFIG,{"url":"https://example.org/","rotation":"270"},0o640,1001)
                 restart.assert_called_once_with("--no-block","restart",control.SERVICE)
+
+    def test_rotation_preserves_url(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(control,"LOCK",Path(directory)/"lock"), patch.object(control,"unit_state",return_value="inactive"), patch.object(control,"read_json",return_value={"url":"https://example.org/"}), patch.object(control,"atomic_json") as save, patch.object(control,"kioskctl") as restart, patch.object(control.grp,"getgrnam",return_value=Mock(gr_gid=1001)):
+                self.assertTrue(control.dispatch({"action":"set_rotation","rotation":"90"})["ok"])
+                save.assert_called_once_with(control.CONFIG,{"url":"https://example.org/","rotation":"90"},0o640,1001)
+                restart.assert_called_once_with("--no-block","restart",control.SERVICE)
+
+    def test_rotation_values(self):
+        for value in ("normal","90","180","270"):
+            self.assertEqual(common.validate_rotation(value),value)
+        for value in ("0","360","flipped","--off",90,None,["90"]):
+            with self.assertRaises(ValueError): common.validate_rotation(value)
+
+    def test_enabled_outputs(self):
+        raw='HDMI-A-1 "Monitor"\n  Enabled: yes\n  Transform: normal\nHDMI-A-2 "Other"\n  Enabled: no\nDP-1 "Third"\n  Enabled: yes\n'
+        self.assertEqual(display.enabled_outputs(raw),["HDMI-A-1","DP-1"])
+        self.assertEqual(display.enabled_outputs('--off "Bad"\n  Enabled: yes\n'),[])
+
+    def test_rotation_command(self):
+        with patch.object(display.os.path,"isfile",return_value=True), patch.object(display.subprocess,"run",side_effect=[Mock(stdout="HDMI-A-1 Monitor\n  Enabled: yes\nHDMI-A-2 Monitor\n  Enabled: no\nDP-1 Other\n  Enabled: yes\n"),Mock()]) as run:
+            self.assertTrue(display.apply_rotation("270"))
+            self.assertEqual(run.call_args_list[0].args[0],[display.WLR_RANDR])
+            self.assertEqual(run.call_args_list[1].args[0],[display.WLR_RANDR,"--output","HDMI-A-1","--transform","270","--output","DP-1","--transform","270"])
+
+    def test_no_output_does_not_prevent_launch(self):
+        with patch.object(display.os.path,"isfile",return_value=True), patch.object(display.subprocess,"run",return_value=Mock(stdout="HDMI-A-1 Monitor\n  Enabled: no\n")) as run, patch.object(display.time,"sleep"):
+            self.assertFalse(display.apply_rotation("90"))
+            self.assertEqual(run.call_count,3)
+            for call in run.call_args_list:
+                self.assertEqual(call.args[0],[display.WLR_RANDR])
 
     def test_action_blocked_during_update(self):
         with tempfile.TemporaryDirectory() as directory:

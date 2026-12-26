@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 umask 022
 SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-VERSION=0.1.3
+VERSION=0.1.4
 BASE=/opt/spaceland-kiosk
 STATE=/var/lib/spaceland-kiosk
 DISPLAY=/home/kiosk/.config/systemd/user/spaceland-kiosk-display.service
@@ -35,7 +35,7 @@ fi
 [[ $(df -B1 --output=avail / | tail -1) -ge 2147483648 ]] || fail "Need at least 2 GiB available for installation and future updates."
 echo "Installing first administration prototype; retaining the existing network, autostart, user accounts, and Chromium profile."
 apt-get update
-apt-get install -y --no-install-recommends nginx gunicorn python3-flask python3-pam python3-psutil openssl
+apt-get install -y --no-install-recommends nginx gunicorn python3-flask python3-pam python3-psutil openssl wlr-randr
 apt-get clean
 if ! getent passwd sk-web >/dev/null; then
   adduser --system --group --no-create-home --shell /usr/sbin/nologin sk-web
@@ -66,7 +66,7 @@ ln -s "releases/$VERSION" "$BASE/current"
  /usr/bin/python3 -c 'import PAM, flask, psutil, gunicorn'
  /usr/bin/python3 -m compileall -q "$BASE/current/app"
 install -d -m 0700 -o sk-web -g sk-web "$STATE/web"
-printf '{"url":null}\n' | install -m 0640 -o root -g kiosk /dev/stdin "$STATE/config.json"
+printf '{"url":null,"rotation":"normal"}\n' | install -m 0640 -o root -g kiosk /dev/stdin "$STATE/config.json"
 install -d -m 0755 /etc/spaceland-kiosk
 install -d -m 0700 /etc/spaceland-kiosk/tls
 HN=$(hostnamectl --static)

@@ -5,6 +5,17 @@
 {% if not status.ok %}<p class="error">{{status.message}}</p>{% endif %}
 <div class="metrics"><div><small>Browser</small><strong>{{status.get('browser',{}).get('ActiveState','unknown')}}</strong></div><div><small>Free storage</small><strong>{{m.disk_free}} GiB</strong></div><div><small>CPU</small><strong>{{m.cpu}}%</strong></div><div><small>RAM</small><strong>{{m.memory}}%</strong></div><div><small>Temperature</small><strong>{{m.temp if m.temp is not none else '—'}}{% if m.temp is not none %} °C{% endif %}</strong></div><div><small>Uptime</small><strong>{{m.uptime//3600}}h {{(m.uptime%3600)//60}}m</strong></div></div>
 <section class="panel"><h2>Display</h2><form method="post" action="{{url_for('action')}}"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action" value="set_url"><label for="url">Destination URL</label><input id="url" name="url" type="url" value="{{status.get('url') or ''}}" placeholder="https://…"><p class="hint">Leave empty to show the setup screen. Saving restarts Chromium.</p><button>Save and apply</button></form>
+<form class="rotation-form" method="post" action="{{url_for('action')}}">
+<input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action" value="set_rotation">
+<label for="rotation">Screen rotation</label>
+<select name="rotation" id="rotation" required>
+{% for value,label in [('normal','0° — Landscape'),('90','90° — Portrait'),('180','180° — Inverted landscape'),('270','270° — Portrait')] %}
+<option value="{{value}}"{% if status.get('rotation','normal') == value %} selected{% endif %}>{{label}}</option>
+{% endfor %}
+</select>
+<p class="hint">Saved orientation is applied to active displays when the browser starts.</p>
+<button>Apply rotation</button>
+</form>
 <form method="post" action="{{url_for('action')}}"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action" value="restart"><button class="secondary">Restart browser</button></form></section>
 <section class="panel"><h2>Software updates</h2><p>{{status.get('update',{}).get('message','Unavailable')}}</p><p class="hint">Last update state: {{status.get('update',{}).get('state','unknown')}}. {{status.get('update',{}).get('time','') or ''}}</p>{% if status.get('reboot_required') %}<p class="notice">The OS reports a reboot is required.</p>{% endif %}
 <form method="post" action="{{url_for('action')}}"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action" value="update"><label class="check"><input type="checkbox" name="confirm" value="yes" required> Install available OS and Chromium updates</label><button {% if status.get('update',{}).get('state') in ('queued','running') %}disabled{% endif %}>Start update</button></form><p class="hint">Application release updates and scheduling are not yet available. Refresh this page to check progress.</p></section>

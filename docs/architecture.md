@@ -13,6 +13,9 @@ hardware-test prototype, not a complete image-building system.
 - A locked-password `kiosk` account runs Chromium in a dedicated user service.
   Changing the URL saves validated state and restarts the display service;
   no browser extension or remote debugging interface is required.
+  The same restart applies the saved screen rotation using wlr-randr in
+  the kiosk user's Wayland session. Both settings share an atomic config
+  file; changes to one retain the other.
 - With no configured URL the display shows a loopback-only setup page with
   the hostname, IP addresses and certificate fingerprint.
 - NetworkManager/OS DHCP and DNS settings are site-managed, not hardcoded.
