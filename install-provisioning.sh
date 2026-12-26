@@ -34,7 +34,8 @@ GATES=(nginx.service spaceland-kiosk-web.service spaceland-kiosk-os-update.servi
 # Require fresh destination files rather than overwrite an existing platform.
 declare -a created=()
 declare -a targets=("$BOOT/provision.py" "$BOOT/provision-display.py" "$SYSTEM/$INIT"
-                    "$SYSTEM/lightdm.service.d/$NAME" "$USER_SYSTEM/spaceland-kiosk-display.service.d/$NAME")
+                    "$SYSTEM/lightdm.service.d/$NAME" "$USER_SYSTEM/spaceland-kiosk-display.service.d/$NAME"
+                    "$SYSTEM/plymouth-quit-wait.service.d/$NAME")
 for service in "${GATES[@]}"; do targets+=("$SYSTEM/$service.d/$NAME"); done
 for target in "${targets[@]}"; do
     [[ ! -e "$target" && ! -L "$target" ]] || fail "Existing platform file: $target"
@@ -103,6 +104,7 @@ for service in "${GATES[@]}"; do
     copy "$SOURCE/platform/provisioning-gate.conf" "$SYSTEM/$service.d/$NAME"
 done
 copy "$SOURCE/platform/provisioning-lightdm.conf" "$SYSTEM/lightdm.service.d/$NAME"
+copy "$SOURCE/platform/provisioning-plymouth.conf" "$SYSTEM/plymouth-quit-wait.service.d/$NAME"
 copy "$SOURCE/platform/provisioning-display.conf" "$USER_SYSTEM/spaceland-kiosk-display.service.d/$NAME"
 systemctl daemon-reload
 verify_startup_chain
