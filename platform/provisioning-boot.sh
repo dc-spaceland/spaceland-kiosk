@@ -43,5 +43,20 @@ verify_startup_chain() {
             echo "Incorrect provisioning dependency for $service." >&2; return 1;
         }
     done
-    echo "PASS: Cloud-init -> provisioning -> web stack; no direct multi-user startup links."
+    # The graphical login must be allowed to release Plymouth without
+    # waiting for Cloud-init final or kiosk initialization.
+    for relation in After Wants Requires; do
+        if has_dependency lightdm.service "$relation" "$KIOSK_INIT" ||
+           has_dependency lightdm.service "$relation" cloud-final.service; then
+            echo "LightDM must not wait for final provisioning." >&2
+            return 1
+        fi
+    done
+    has_dependency lightdm.service After cloud-config.service || {
+        echo "LightDM must wait only for the earlier Cloud-init config stage." >&2; return 1;
+    }
+    [[ "$(systemctl show plymouth-quit-wait.service -p TimeoutStartUSec --value)" == 45s ]] || {
+        echo "Plymouth quit-wait timeout is not configured." >&2; return 1;
+    }
+    echo "PASS: Cloud-init -> provisioning -> web stack; LightDM starts independently."
 }
