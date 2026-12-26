@@ -29,7 +29,8 @@ fi
 exec 9>>/run/lock/spaceland-kiosk.lock
 flock -n 9 || fail "Another kiosk operation is running."
 if [[ "$(systemctl show -p ActiveState --value spaceland-kiosk-os-update.service)" =~ ^(activating|active|deactivating|reloading)$ ]] || \
-   [[ "$(systemctl show -p ActiveState --value spaceland-kiosk-reboot.timer 2>/dev/null || true)" =~ ^(activating|active)$ ]]; then
+   [[ "$(systemctl show -p ActiveState --value spaceland-kiosk-reboot.timer 2>/dev/null || true)" =~ ^(activating|active)$ ]] || \
+   [[ "$(systemctl show -p ActiveState --value spaceland-kiosk-reboot.service 2>/dev/null || true)" =~ ^(activating|active|deactivating|reloading)$ ]]; then
     fail "An update or reboot is active."
 fi
 
@@ -90,7 +91,7 @@ trap cleanup EXIT
 # credentials or a locally modified/dirty tree into the root-owned app.
 git_as_user archive --format=tar "$COMMIT" app | tar -xf - -C "$STAGE" --no-same-owner --no-same-permissions
 [[ -z "$(find "$STAGE" -type l -print -quit)" ]] || fail "Unexpected application symlink."
-for rel in web.py common.py auth.py control.py update.py launch.py display.py templates/login.html templates/dashboard.html templates/setup.html templates/_brand.html static/style.css static/starman.webp; do
+for rel in web.py common.py auth.py control.py update.py launch.py display.py hostname_change.py templates/login.html templates/dashboard.html templates/setup.html templates/_brand.html static/style.css static/starman.webp; do
     [[ -f "$STAGE/app/$rel" ]] || fail "Missing app file: $rel"
 done
 chown -R root:root "$STAGE"

@@ -1,6 +1,6 @@
 # Spaceland Kiosk — hardware-test repository
 
-Current application: v0.1.4. This is a development prototype, not a production image.
+Current application: v0.1.5. This is a development prototype, not a production image.
 
 This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
 
@@ -10,6 +10,7 @@ This package installs the first administration prototype onto the **already prep
 - Local setup screen at startup when no URL is configured, displaying hostname, live IP addresses and certificate fingerprint. It auto-refreshes every eight seconds. HTTP listens on loopback only and exposes no administrative actions.
 - Save an HTTP/HTTPS URL and restart the existing display service. Clear the URL to return to setup. Independent restart and reboot controls.
 - Screen rotation (0°, 90°, 180°, 270°) saved independently of the URL; the existing kiosk launcher applies it to enabled Wayland outputs via wlr-randr before Chromium starts.
+- Confirmed hostname change and reboot from System. Updates the OS hostname, Debian local hosts mapping, DHCPv4 hostname settings for saved Ethernet/Wi-Fi DHCP profiles, and HTTPS certificate (retains the private key).
 - Status for the browser user service, CPU, RAM, temperature, uptime and free root storage.
 - Manual APT OS/Chromium update, using existing package sources. This checks available space and dpkg state, simulates a regular upgrade, refuses proposed removals/downgrades, preserves existing package configuration files, and restarts the browser if its package changed. No automatic reboot. Status is recorded and shown on the dashboard. This is not yet the application-release update mechanism.
 - Root-owned application code and configuration, fixed privileged operation allowlist, separate unprivileged web and display users, CSRF-protected actions and time-limited sessions.
@@ -58,13 +59,42 @@ sudo bash install.sh
 
 The installer checks for the earlier hardware test, existing service conflicts and at least 2 GiB of free root space. It installs only the needed packages (no recommends), generates a unique self-signed TLS certificate, validates nginx, starts the admin web application, and confirms the local setup screen returns HTTP 200. Only then does it back up and replace the tested Chromium display service and restart it. Do not run the installer on a production kiosk or rerun a failed install without reviewing the error.
 
-The certificate is valid for one year. It includes the current hostname, locally discovered DNS search domains and currently assigned non-link-local IPs. It does not automatically regenerate if these change in this prototype. Always independently verify the certificate fingerprint before trusting it. On the monitor and in the install output, verify the same SHA-256 fingerprint:
+The certificate is valid for one year. It includes the current hostname, locally discovered DNS search domains and currently assigned non-link-local IPs. It is regenerated when the hostname is changed through the dashboard, retaining the device private key. Other DNS/IP changes do not automatically regenerate it in this prototype. Always independently verify the certificate fingerprint before trusting it. On the monitor and in the install output, verify the same SHA-256 fingerprint:
 
 ```bash
 sudo openssl x509 -in /etc/spaceland-kiosk/tls/server.crt -noout -sha256 -fingerprint
 ```
 
 On your maintenance workstation, inspect the presented certificate in the browser, compare its SHA-256 fingerprint and trust this specific certificate only if it matches. Use the hostname rather than an IP where possible. Certificate issuance/renewal for production imaging is a later step.
+
+## Changing a hostname
+
+Use a unique short DNS name in **System → Hostname**, confirm, and select
+**Change hostname and reboot**. The request is acknowledged before the
+delayed one-shot rename operation begins. It updates the local hostname and
+hosts mapping, configures saved DHCPv4 Ethernet/Wi-Fi profiles to send the
+persistent system hostname (clearing any stale explicit DHCP hostname/FQDN),
+and renews the certificate with the existing private key. Static addressing
+and Wi-Fi credentials are not changed. On ordinary errors the helper attempts
+rollback instead of rebooting; an abrupt power interruption is not yet
+automatically repaired. The dashboard can report an interrupted operation.
+
+After reboot, reconnect at the new short hostname, its DNS FQDN, or the
+assigned IP. Verify the certificate fingerprint independently before signing
+in; the old browser trust exception may no longer apply. If the DHCP address
+changed, it may not be included in the new certificate's IP SAN; prefer the
+new DNS name. Verify the forward and reverse records directly against your
+Windows DNS servers. DNS registration, caching and stale-record cleanup
+remain the responsibility of the DHCP/DNS infrastructure. Choose a name
+that is not in use; the Pi does not guarantee DNS uniqueness.
+
+Diagnostics through SSH:
+```bash
+hostnamectl --static
+ip -br addr
+sudo openssl x509 -in /etc/spaceland-kiosk/tls/server.crt -noout -sha256 -fingerprint
+sudo journalctl -u spaceland-kiosk-reboot.service -n 80 --no-pager
+```
 
 ## Hardware test sequence
 
@@ -73,9 +103,10 @@ On your maintenance workstation, inspect the presented certificate in the browse
 3. Set a known working destination URL from your network. Confirm Chromium changes on the monitor and the URL remains in the dashboard.
 4. Try each screen rotation and confirm the monitor orientation and URL. Restart the browser and reboot from the dashboard; verify both saved settings persist. Return rotation to 0° if desired. Rotation is applied to all enabled outputs at service startup; monitor hotplug after startup may require a browser restart. A failed rotation is logged and does not prevent Chromium from starting.
 5. Blank the URL, save, and check the local setup screen appears again. Confirm cursor hiding and display behavior remain as previously tested.
-6. After those checks pass, test manual OS update during a maintenance window. Confirm dashboard status, check the update journal, and confirm the display still works. The update intentionally does not automatically restart the whole Pi.
+6. Rename the test kiosk using a unique unused hostname. Verify the actual hostname, new DNS A/PTR records, new HTTPS certificate fingerprint, and saved display settings after reboot.
+7. After those checks pass, test manual OS update during a maintenance window. Confirm dashboard status, check the update journal, and confirm the display still works. The update intentionally does not automatically restart the whole Pi.
 
-The first five checks should be completed before launching the OS update.
+Complete the display and hostname checks before launching the OS update.
 
 ## Diagnostics
 

@@ -20,7 +20,14 @@ hardware-test prototype, not a complete image-building system.
   the hostname, IP addresses and certificate fingerprint.
 - NetworkManager/OS DHCP and DNS settings are site-managed, not hardcoded.
   Local hostname validation and new certificate SANs use the device's
-  hostname and DNS search domains from /etc/resolv.conf.
+  hostname and DNS search domains from /etc/resolv.conf. The confirmed
+  rename request uses a delayed one-shot helper through the existing
+  reboot timer. It updates the persistent hostname, hosts mapping,
+  saved DHCPv4 Ethernet/Wi-Fi profiles, and TLS certificate (same key),
+  then reboots. The request broker remains read-only on /etc. Ordinary
+  errors attempt rollback; interrupted renames require inspection until
+  boot-time transaction reconciliation is implemented. DNS registration
+  must be verified against the site's authoritative DNS server.
 - Runtime state, local certificates, account credentials and browser profiles
   are stored on the device outside the source repository.
 - Manual package updates use existing APT sources, reject proposed package

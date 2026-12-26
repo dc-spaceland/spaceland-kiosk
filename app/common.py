@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 STATE=Path("/var/lib/spaceland-kiosk")
 CONFIG=STATE/"config.json"
 UPDATE=STATE/"update.json"
+RENAME=STATE/"hostname-change.json"
 LOCK=Path("/run/lock/spaceland-kiosk.lock")
 AUTH="/run/spaceland-kiosk-auth.sock"
 CONTROL="/run/spaceland-kiosk-control.sock"
@@ -21,6 +22,14 @@ def validate_rotation(value):
     if type(value) is not str or value not in ROTATIONS:
         raise ValueError("Choose a valid display rotation.")
     return value
+
+def validate_hostname(value):
+    if type(value) is not str:
+        raise ValueError("Enter a valid hostname.")
+    name=value.strip().lower()
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?",name) or not re.search(r"[a-z]",name) or name in ("localhost","localhost6"):
+        raise ValueError("Enter a unique hostname of 1–63 letters, digits or hyphens, with a letter and no leading or trailing hyphen.")
+    return name
 
 def hostname_aliases(hostname=None, resolv_text=None):
     """Accepted device names from the local hostname and DNS search domains."""

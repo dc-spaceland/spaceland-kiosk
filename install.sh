@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 umask 022
 SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-VERSION=0.1.4
+VERSION=0.1.5
 BASE=/opt/spaceland-kiosk
 STATE=/var/lib/spaceland-kiosk
 DISPLAY=/home/kiosk/.config/systemd/user/spaceland-kiosk-display.service

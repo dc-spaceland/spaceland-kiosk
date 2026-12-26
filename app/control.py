@@ -1,10 +1,12 @@
 """Root-only socket-activated management broker. No arbitrary commands."""
 import datetime, fcntl, grp, json, os, pwd, socket, subprocess, sys, uuid
-from common import CONFIG, UPDATE, LOCK, atomic_json, read_json, request, peer_uid, validate_url, validate_rotation
+from common import CONFIG, UPDATE, RENAME, LOCK, atomic_json, read_json, request, peer_uid, validate_url, validate_rotation, validate_hostname
 SYSTEMCTL="/usr/bin/systemctl"
 SERVICE="spaceland-kiosk-display.service"
 UPDATE_SERVICE="spaceland-kiosk-os-update.service"
 REBOOT_TIMER="spaceland-kiosk-reboot.timer"
+REBOOT_SERVICE="spaceland-kiosk-reboot.service"
+RENAME_SCRIPT="/opt/spaceland-kiosk/current/app/hostname_change.py"
 
 def run(args, timeout=8, check=True):
     return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=check)
@@ -25,6 +27,16 @@ def update_state():
         return {"state":"interrupted","message":"Previous update did not report completion.","time":info.get("time")}
     return info
 
+def reboot_pending():
+    return any(unit_state(unit) in ("active","activating","deactivating","reloading")
+               for unit in (REBOOT_TIMER,REBOOT_SERVICE))
+
+def rename_state(pending):
+    info=read_json(RENAME,{"state":"never"})
+    if info.get("state") in ("queued","running") and not pending:
+        return {**info,"state":"interrupted","message":"Hostname change was interrupted. Check the actual hostname and the device journal before retrying."}
+    return info
+
 def status():
     cfg=read_json(CONFIG,{"url":None})
     try:
@@ -32,8 +44,9 @@ def status():
         browser=dict(line.split("=",1) for line in raw.splitlines() if "=" in line)
     except (OSError,subprocess.SubprocessError):
         browser={}
+    pending=reboot_pending()
     return {"ok":True,"url":cfg.get("url"),"rotation":cfg.get("rotation","normal"),"browser":browser,"update":update_state(),
-            "reboot_pending":unit_state(REBOOT_TIMER) in ("active","activating"),
+            "reboot_pending":pending,"hostname_change":rename_state(pending),
             "reboot_required":os.path.exists("/run/reboot-required")}
 
 def dispatch(data):
@@ -41,18 +54,34 @@ def dispatch(data):
     if action=="status" and set(data)=={"action"}:
         return status()
     fields={"set_url":("url",validate_url),"set_rotation":("rotation",validate_rotation)}
-    if type(action) is not str or action not in (*fields,"restart","reboot","update"):
+    if type(action) is not str or action not in (*fields,"set_hostname","restart","reboot","update"):
         raise ValueError("Unsupported operation.")
     field=fields.get(action)
-    if set(data)!=({"action",field[0]} if field else {"action"}): raise ValueError("Invalid operation arguments.")
+    expected={"action",field[0]} if field else ({"action","hostname"} if action=="set_hostname" else {"action"})
+    if set(data)!=expected: raise ValueError("Invalid operation arguments.")
     value=field[1](data[field[0]]) if field else None
+    hostname=validate_hostname(data["hostname"]) if action=="set_hostname" else None
     with open(LOCK,"a") as lock:
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError: return {"ok":False,"message":"Another operation is in progress."}
         if unit_state(UPDATE_SERVICE) in ("activating","active","deactivating","reloading"):
             return {"ok":False,"message":"An OS update is in progress."}
-        if unit_state(REBOOT_TIMER) in ("active","activating"):
+        if reboot_pending():
             return {"ok":False,"message":"A reboot has already been queued."}
+        if action=="set_hostname":
+            if hostname==socket.gethostname().lower():
+                return {"ok":True,"message":"Hostname is unchanged."}
+            old=socket.gethostname()
+            info={"state":"queued","message":"Hostname change and reboot queued.","previous":old,"hostname":hostname}
+            atomic_json(RENAME,info)
+            try:
+                run(["/usr/bin/systemd-run","--quiet","--collect","--unit=spaceland-kiosk-reboot",
+                     "--on-active=5s","--timer-property=AccuracySec=1s","--timer-property=RemainAfterElapse=no",
+                     "/usr/bin/python3",RENAME_SCRIPT,hostname])
+            except (OSError,subprocess.SubprocessError):
+                atomic_json(RENAME,{**info,"state":"failed","message":"Could not queue the hostname change."})
+                return {"ok":False,"message":"Could not queue the hostname change."}
+            return {"ok":True,"message":f"Changing hostname to {hostname} and rebooting. Reconnect using the new name or IP."}
         if field:
             cfg=read_json(CONFIG,{"url":None})
             cfg[field[0]]=value
@@ -83,7 +112,7 @@ def main():
         try:
             if peer_uid(conn)==pwd.getpwnam("sk-web").pw_uid:
                 data=request(conn); action=data.get("action","unknown")
-                if type(action) is not str or action not in ("status","set_url","set_rotation","restart","reboot","update"):
+                if type(action) is not str or action not in ("status","set_url","set_rotation","set_hostname","restart","reboot","update"):
                     action="unknown"
                 result=dispatch(data)
         except ValueError as exc:

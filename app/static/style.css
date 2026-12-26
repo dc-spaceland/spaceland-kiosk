@@ -38,8 +38,8 @@ p { color: var(--muted); margin: .45rem 0 1rem; line-height: 1.5 }
 .metrics strong { font-size: 1.1rem; color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
 form { margin: 12px 0 0 }
 .panel form + form { margin-top: 14px }
-.rotation-form { padding-top: 7px; border-top: 1px solid var(--border) }
-.rotation-form select { max-width: 320px }
+.divided-form { padding-top: 7px; border-top: 1px solid var(--border) }
+.divided-form select { max-width: 320px }
 label { display: block; font-weight: 600; margin: 12px 0 7px }
 input:not([type="checkbox"]):not([type="hidden"]), select {
     width: 100%; min-height: 44px; background: var(--surface); color: var(--text);
