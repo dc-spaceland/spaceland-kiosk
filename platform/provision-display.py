@@ -4,6 +4,8 @@ import ipaddress
 import os
 import socket
 import stat
+import subprocess
+import time
 from pathlib import Path
 
 READY = Path("/run/spaceland-kiosk-ready")
@@ -17,6 +19,31 @@ def provisioned(path=READY):
                 and not st.st_mode & 0o022 and path.read_bytes() == b"ready\n")
     except OSError:
         return False
+
+
+def init_failed():
+    try:
+        return subprocess.run(
+            ["/usr/bin/systemctl", "is-failed", "--quiet", "spaceland-kiosk-init.service"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def wait_for_provisioning(timeout=180):
+    """Wait in the user service, never in the graphical system service."""
+    if provisioned():
+        return True
+    print("Waiting for device initialization before opening Chromium.", flush=True)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if provisioned():
+            return True
+        if init_failed():
+            return False
+        time.sleep(1)
+    return provisioned()
 
 
 def address_list():
@@ -53,7 +80,7 @@ Network: <address>""" + html.escape(addresses) + """</address></p>
 
 
 def main():
-    if provisioned():
+    if wait_for_provisioning():
         os.execv("/usr/bin/python3", ["/usr/bin/python3", LAUNCH])
     # Use a disposable profile in the user runtime directory, not the normal
     # kiosk's cookies, preferences or singleton lock. No web server required.
