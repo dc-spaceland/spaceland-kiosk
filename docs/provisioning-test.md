@@ -65,3 +65,36 @@ sudo ls -l /run/spaceland-kiosk-ready
 Confirm the browser still shows its saved destination and the admin dashboard
 still works. Actual first-boot identity creation and offline image sealing
 remain pending. The existing Pi is not used as an unsealed distributable image.
+
+## Boot-ordering repair (Cloud-init 25.2)
+
+The Pi's cloud-final stage runs explicitly after multi-user.target. The init
+service cannot be enabled directly under multi-user.target, and neither can
+nginx or the web service while they require init. The corrected topology is:
+
+- cloud-final.service pulls in spaceland-kiosk-init.service.
+- The init service waits for cloud-final and application recovery, then pulls
+  in nginx and the kiosk web service.
+- Both web services still require a successful init. LightDM waits for init
+  but can show a local error page if provisioning fails.
+- The scheduled update timer remains enabled normally; its worker requires
+  init. Other update workers also require init.
+
+On a Pi already migrated with the earlier unit, do not rerun the original
+installer. With the three services running, fetch the latest candidate and
+run the explicit repair:
+
+```bash
+cd /tmp/kiosk-provisioning-test
+git fetch origin provisioning-test
+git checkout --detach FETCH_HEAD
+sudo bash repair-provisioning-order.sh
+```
+
+The repair intentionally disables direct enablement of nginx and the web
+service without stopping them, and re-enables init under cloud-final.service.
+It verifies the actual loaded dependency graph and preserves the existing
+credentials and settings. If it fails, do not reboot until repaired.
+The boot-order regression tests exercise an isolated systemd unit graph
+with Cloud-init's After=multi-user.target dependency. Actual reboot testing
+on the Pi remains required.
