@@ -1,9 +1,12 @@
 """Root-only socket-activated management broker. No arbitrary commands."""
 import datetime, fcntl, grp, json, os, pwd, socket, subprocess, sys, uuid
-from common import CONFIG, UPDATE, RENAME, LOCK, SCHEDULE, SCHEDULE_STATE, atomic_json, read_json, request, peer_uid, validate_url, validate_rotation, validate_hostname, validate_schedule, schedule_settings, utc_now, boot_id
+from common import CONFIG, UPDATE, APP_UPDATE, APP_TRANSACTION, RENAME, LOCK, SCHEDULE, SCHEDULE_STATE, atomic_json, read_json, request, peer_uid, validate_url, validate_rotation, validate_hostname, validate_schedule, schedule_settings, utc_now, boot_id
 SYSTEMCTL="/usr/bin/systemctl"
 SERVICE="spaceland-kiosk-display.service"
 UPDATE_SERVICE="spaceland-kiosk-os-update.service"
+APP_UPDATE_SERVICE="spaceland-kiosk-app-update.service"
+APP_RECOVERY_SERVICE="spaceland-kiosk-app-recovery.service"
+APP_UPDATER="/opt/spaceland-kiosk/bootstrap/app-updater.py"
 SCHEDULE_TIMER="spaceland-kiosk-schedule.timer"
 REBOOT_TIMER="spaceland-kiosk-reboot.timer"
 REBOOT_SERVICE="spaceland-kiosk-reboot.service"
@@ -29,11 +32,30 @@ def update_state():
     return info
 
 def update_busy():
-    return unit_state(UPDATE_SERVICE) in ("activating","active","deactivating","reloading")
+    return any(unit_state(unit) in ("activating","active","deactivating","reloading")
+               for unit in (UPDATE_SERVICE,APP_UPDATE_SERVICE))
 
-def queue_update(source="manual", occurrence=None, auto_reboot=False):
-    info={"state":"queued","message":"OS update queued.","time":utc_now(),
-          "source":source,"boot_id":boot_id(),"auto_reboot":auto_reboot}
+def updater_available():
+    return os.path.isfile(APP_UPDATER) and unit_state(APP_RECOVERY_SERVICE)=="active"
+
+def app_update_state():
+    info=read_json(APP_UPDATE,{"state":"never","message":"No application update requested."})
+    if info.get("state") in ("queued","running") and not update_busy():
+        return {**info,"state":"interrupted","message":"Application update interrupted. Check the journal or reboot for recovery."}
+    return info
+
+def queue_app_update():
+    info={"state":"queued","message":"Application update queued.","time":utc_now(),"source":"manual"}
+    atomic_json(APP_UPDATE,info)
+    try:
+        run([SYSTEMCTL,"--no-block","start",APP_UPDATE_SERVICE])
+    except (OSError,subprocess.SubprocessError):
+        atomic_json(APP_UPDATE,{**info,"state":"failed","message":"Could not start application update service."})
+        raise
+
+def queue_update(source="manual", occurrence=None, auto_reboot=False, include_os=True, include_app=False):
+    info={"state":"queued","message":"Scheduled update queued." if source=="scheduled" else "OS update queued.","time":utc_now(),
+          "source":source,"boot_id":boot_id(),"auto_reboot":auto_reboot,"include_os":include_os,"include_app":include_app}
     if occurrence:
         info["occurrence"]=occurrence
     atomic_json(UPDATE,info)
@@ -71,6 +93,8 @@ def status():
             "reboot_pending":pending,"hostname_change":rename_state(pending),
             "schedule":schedule_settings(),"schedule_status":schedule_status(),
             "scheduler_available":unit_state(SCHEDULE_TIMER)=="active",
+            "updater_available":updater_available(),"app_update":app_update_state(),
+            "app_recovery_pending":APP_TRANSACTION.exists(),
             "reboot_required":os.path.exists("/run/reboot-required")}
 
 def dispatch(data):
@@ -78,31 +102,40 @@ def dispatch(data):
     if action=="status" and set(data)=={"action"}:
         return status()
     fields={"set_url":("url",validate_url),"set_rotation":("rotation",validate_rotation)}
-    if type(action) is not str or action not in (*fields,"set_hostname","set_schedule","restart","reboot","update"):
+    if type(action) is not str or action not in (*fields,"set_hostname","set_schedule","restart","reboot","update","app_update"):
         raise ValueError("Unsupported operation.")
     field=fields.get(action)
     if action=="set_schedule":
-        expected={"action","enabled","weekday","time","auto_reboot"}
+        expected={"action","enabled","weekday","time","auto_reboot","include_os","include_app"}
     else:
         expected={"action",field[0]} if field else ({"action","hostname"} if action=="set_hostname" else {"action"})
     if set(data)!=expected: raise ValueError("Invalid operation arguments.")
     value=field[1](data[field[0]]) if field else None
     hostname=validate_hostname(data["hostname"]) if action=="set_hostname" else None
-    schedule=validate_schedule(data["enabled"],data["weekday"],data["time"],data["auto_reboot"]) if action=="set_schedule" else None
+    schedule=validate_schedule(data["enabled"],data["weekday"],data["time"],data["auto_reboot"],data["include_os"],data["include_app"]) if action=="set_schedule" else None
     with open(LOCK,"a") as lock:
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError: return {"ok":False,"message":"Another operation is in progress."}
         if update_busy():
-            return {"ok":False,"message":"An OS update is in progress."}
+            return {"ok":False,"message":"An update is in progress."}
         if reboot_pending():
             return {"ok":False,"message":"A reboot has already been queued."}
+        if APP_TRANSACTION.exists() and action not in ("app_update","reboot"):
+            return {"ok":False,"message":"An application activation needs recovery. Reboot or run application update recovery first."}
+        if action=="app_update":
+            if not updater_available():
+                return {"ok":False,"message":"Install the signed application updater platform migration first."}
+            queue_app_update()
+            return {"ok":True,"message":"Application update queued. The admin page may briefly disconnect."}
         if action=="set_schedule":
+            if schedule["enabled"] and schedule["include_app"] and not updater_available():
+                return {"ok":False,"message":"Install the signed application updater before enabling application updates."}
             if schedule["enabled"] and unit_state(SCHEDULE_TIMER)!="active":
                 return {"ok":False,"message":"Scheduler timer is not active. Install the scheduler migration first."}
             previous=schedule_settings()
             if any(previous.get(key)!=value for key,value in schedule.items()):
                 atomic_json(SCHEDULE,{**schedule,"revision":uuid.uuid4().hex,"created_at":utc_now()})
-            return {"ok":True,"message":"Automatic OS update schedule saved."}
+            return {"ok":True,"message":"Automatic update schedule saved."}
         if action=="set_hostname":
             if hostname==socket.gethostname().lower():
                 return {"ok":True,"message":"Hostname is unchanged."}
@@ -143,7 +176,7 @@ def main():
         try:
             if peer_uid(conn)==pwd.getpwnam("sk-web").pw_uid:
                 data=request(conn); action=data.get("action","unknown")
-                if type(action) is not str or action not in ("status","set_url","set_rotation","set_hostname","set_schedule","restart","reboot","update"):
+                if type(action) is not str or action not in ("status","set_url","set_rotation","set_hostname","set_schedule","restart","reboot","update","app_update"):
                     action="unknown"
                 result=dispatch(data)
         except ValueError as exc:

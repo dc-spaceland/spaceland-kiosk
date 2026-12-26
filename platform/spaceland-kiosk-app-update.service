@@ -1,0 +1,11 @@
+[Unit]
+Description=Install verified Spaceland Kiosk application release
+Requires=spaceland-kiosk-app-recovery.service
+After=spaceland-kiosk-app-recovery.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/spaceland-kiosk/bootstrap/app-updater.py manual
+TimeoutStartSec=15min
+UMask=0022

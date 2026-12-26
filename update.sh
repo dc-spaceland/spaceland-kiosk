@@ -8,6 +8,7 @@ SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 fail() { echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail "Run sudo bash update.sh after git pull."
 [[ -L "$BASE/current" && -f "$BASE/current/app/web.py" ]] || fail "Kiosk admin is not installed."
+[[ ! -e /var/lib/spaceland-kiosk/application-update-transaction.json ]] || fail "Incomplete application activation. Recover before deploying."
 [[ -x /usr/bin/wlr-randr ]] || fail "Install wlr-randr first: sudo apt-get install --no-install-recommends wlr-randr"
 [[ -d "$SOURCE/.git" ]] || fail "Run from the Git clone."
 [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] || fail "Run via sudo from your regular administrator account."
@@ -28,7 +29,9 @@ fi
 # Prevent deployment during the existing privileged update/reboot workflow.
 exec 9>>/run/lock/spaceland-kiosk.lock
 flock -n 9 || fail "Another kiosk operation is running."
+[[ ! -e /var/lib/spaceland-kiosk/application-update-transaction.json ]] || fail "Incomplete application activation. Recover before deploying."
 if [[ "$(systemctl show -p ActiveState --value spaceland-kiosk-os-update.service)" =~ ^(activating|active|deactivating|reloading)$ ]] || \
+   [[ "$(systemctl show -p ActiveState --value spaceland-kiosk-app-update.service 2>/dev/null || true)" =~ ^(activating|active|deactivating|reloading)$ ]] || \
    [[ "$(systemctl show -p ActiveState --value spaceland-kiosk-reboot.timer 2>/dev/null || true)" =~ ^(activating|active)$ ]] || \
    [[ "$(systemctl show -p ActiveState --value spaceland-kiosk-reboot.service 2>/dev/null || true)" =~ ^(activating|active|deactivating|reloading)$ ]]; then
     fail "An update or reboot is active."

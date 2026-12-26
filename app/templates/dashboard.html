@@ -20,8 +20,20 @@
 <section class="panel"><h2>Software updates</h2><p>{{status.get('update',{}).get('message','Unavailable')}}</p><p class="hint">Last update state: {{status.get('update',{}).get('state','unknown')}}. {{status.get('update',{}).get('time','') or ''}}</p>{% if status.get('reboot_required') %}<p class="notice">The OS reports a reboot is required.</p>{% endif %}
 <form method="post" action="{{url_for('action')}}"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action" value="update"><label class="check"><input type="checkbox" name="confirm" value="yes" required> Install available OS and Chromium updates</label><button {% if status.get('update',{}).get('state') in ('queued','running') %}disabled{% endif %}>Start update</button></form><p class="hint">Last update source: {{status.get('update',{}).get('source','manual')}}. Refresh this page to check progress.</p>
 <form method="post" class="divided-form" action="{{url_for('action')}}">
+<input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action" value="app_update">
+<h3>Application updates</h3>
+{% set appupdate=status.get('app_update',{}) %}
+<p>{{appupdate.get('message','Unavailable')}}</p>
+<p class="hint">Running version v{{version}} · {{appupdate.get('time','')}}</p>
+{% if status.get('app_recovery_pending') %}<p class="error">Application activation requires recovery. Reboot or run the update again.</p>{% endif %}
+{% if not status.get('updater_available') %}<p class="error">Signed updater not installed. Complete the one-time platform migration.</p>{% endif %}
+<label class="check"><input type="checkbox" name="confirm" value="yes" required> Check for and install a newer signed release</label>
+<button {% if not status.get('updater_available') or appupdate.get('state') in ('queued','running') or status.get('update',{}).get('state') in ('queued','running') or status.get('reboot_pending') %}disabled{% endif %}>Update application</button>
+<p class="hint">The admin interface may disconnect briefly. Failed activation restores the previous version.</p>
+</form>
+<form method="post" class="divided-form" action="{{url_for('action')}}">
 <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action" value="set_schedule">
-<h3>Automatic OS updates</h3>
+<h3>Automatic updates</h3>
 {% set schedule=status.get('schedule',{}) %}
 {% set scheduled=status.get('schedule_status',{}) %}
 {% if not status.get('scheduler_available') %}<p class="error">Scheduler timer is not active. Install the scheduler migration before enabling it.</p>{% endif %}
@@ -33,8 +45,10 @@
 {% endfor %}</select></div>
 <div><label for="schedule-time">Local time</label><input type="time" id="schedule-time" name="time" value="{{schedule.get('time','03:00')}}" required></div>
 </div>
+<label class="check"><input type="checkbox" name="include_os" value="yes"{% if schedule.get('include_os',true) %} checked{% endif %}> OS and Chromium packages</label>
+<label class="check"><input type="checkbox" name="include_app" value="yes"{% if schedule.get('include_app',false) %} checked{% endif %}> Kiosk application releases</label>
 <label class="check"><input type="checkbox" name="auto_reboot" value="yes"{% if schedule.get('auto_reboot') %} checked{% endif %}> Automatically reboot after a successful scheduled update if required</label>
-<p class="hint">Missed runs are skipped after a 30-minute window. Manual updates never reboot automatically. Application release updates will be added separately.</p>
+<p class="hint">Missed runs are skipped after a 30-minute window. Manual updates never reboot automatically. Only a successful OS update can authorize a required reboot.</p>
 {% if scheduled.get('state') not in (none,'never') %}<p class="{{'error' if scheduled.get('state') in ('failed','interrupted') else 'hint'}}">Last scheduled update: {{scheduled.get('message','')}} {{scheduled.get('time','')}}</p>{% endif %}
 <button>Save schedule</button>
 </form></section>

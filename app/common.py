@@ -12,27 +12,36 @@ from urllib.parse import urlsplit
 STATE=Path("/var/lib/spaceland-kiosk")
 CONFIG=STATE/"config.json"
 UPDATE=STATE/"update.json"
+APP_UPDATE=STATE/"application-update.json"
+APP_TRANSACTION=STATE/"application-update-transaction.json"
 RENAME=STATE/"hostname-change.json"
 SCHEDULE=STATE/"schedule.json"
 SCHEDULE_STATE=STATE/"schedule-state.json"
-SCHEDULE_DEFAULT={"enabled":False,"weekday":0,"time":"03:00","auto_reboot":False}
+SCHEDULE_DEFAULT={"enabled":False,"weekday":0,"time":"03:00","auto_reboot":False,"include_os":True,"include_app":True}
 LOCK=Path("/run/lock/spaceland-kiosk.lock")
 AUTH="/run/spaceland-kiosk-auth.sock"
 CONTROL="/run/spaceland-kiosk-control.sock"
 MAX_REQUEST=16384
 ROTATIONS=("normal","90","180","270")
 
-def validate_schedule(enabled, weekday, clock, auto_reboot):
-    if type(enabled) is not bool or type(auto_reboot) is not bool:
+def validate_schedule(enabled, weekday, clock, auto_reboot, include_os=True, include_app=False):
+    if any(type(v) is not bool for v in (enabled,auto_reboot,include_os,include_app)):
         raise ValueError("Invalid update schedule options.")
     if type(weekday) is not str or weekday not in tuple(str(n) for n in range(7)):
         raise ValueError("Select a day of the week.")
     if type(clock) is not str or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]",clock):
         raise ValueError("Enter a valid 24-hour time.")
-    return {"enabled":enabled,"weekday":int(weekday),"time":clock,"auto_reboot":auto_reboot}
+    if enabled and not (include_os or include_app):
+        raise ValueError("Select at least one update type.")
+    return {"enabled":enabled,"weekday":int(weekday),"time":clock,"auto_reboot":auto_reboot,
+            "include_os":include_os,"include_app":include_app}
 
 def schedule_settings():
-    return read_json(SCHEDULE,dict(SCHEDULE_DEFAULT))
+    cfg=read_json(SCHEDULE)
+    if cfg is None:
+        return dict(SCHEDULE_DEFAULT)
+    # Do not silently enable app updates on already-configured OS schedules.
+    return {**SCHEDULE_DEFAULT,"include_app":False,**cfg}
 
 def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()

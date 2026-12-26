@@ -21,7 +21,7 @@ def config(**kwargs):
 class ScheduleTest(unittest.TestCase):
     def test_valid_config(self):
         self.assertEqual(common.validate_schedule(True,"0","03:00",False),
-                         {"enabled":True,"weekday":0,"time":"03:00","auto_reboot":False})
+                         {"enabled":True,"weekday":0,"time":"03:00","auto_reboot":False,"include_os":True,"include_app":False})
         for args in ((True,"7","03:00",False),(True,"0","24:00",False),
                      ("yes","0","03:00",False),(True,"0","03:00;reboot",False),
                      (True,"0","03:00","yes")):
@@ -68,7 +68,7 @@ class ScheduleTest(unittest.TestCase):
                 self.assertEqual(schedule.tick(now),0)
                 self.assertEqual(common.read_json(path)["state"],"claimed")
                 self.assertEqual(schedule.tick(now+dt.timedelta(minutes=1)),0)
-                queue.assert_called_once_with("scheduled","r1:2026-12-28",False)
+                queue.assert_called_once_with("scheduled","r1:2026-12-28",False,True,False)
 
     def test_missed_or_busy(self):
         now=dt.datetime(2026,12,28,3,0,tzinfo=ZONE)
@@ -93,12 +93,41 @@ class ScheduleTest(unittest.TestCase):
              patch.object(control,"schedule_settings",return_value=common.SCHEDULE_DEFAULT), \
              patch.object(control,"atomic_json") as save,patch.object(control,"kioskctl") as restart:
             reply=control.dispatch({"action":"set_schedule","enabled":True,"weekday":"2",
-                                    "time":"04:30","auto_reboot":False})
+                                    "time":"04:30","auto_reboot":False,"include_os":True,"include_app":False})
             self.assertTrue(reply["ok"])
             self.assertEqual(save.call_args.args[0],control.SCHEDULE)
             self.assertEqual(save.call_args.args[1]["weekday"],2)
             self.assertEqual(save.call_args.args[1]["time"],"04:30")
             restart.assert_not_called()
+
+    def test_legacy_schedule_retains_os_scope(self):
+        with patch.object(common,"read_json",return_value={"enabled":True,"weekday":0,"time":"03:00","auto_reboot":False}):
+            cfg=common.schedule_settings()
+            self.assertTrue(cfg["include_os"])
+            self.assertFalse(cfg["include_app"])
+        with self.assertRaises(ValueError):
+            common.validate_schedule(True,"0","03:00",False,False,False)
+
+    def test_app_only_does_not_auto_reboot(self):
+        with patch.object(update.os.path,"exists",return_value=True), patch.object(update,"state"), patch.object(update,"run") as run:
+            update.finish({"source":"scheduled","auto_reboot":True,"include_os":False,"include_app":True})
+            run.assert_not_called()
+
+    def test_scheduled_app_only_uses_inherited_lock(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(update,"LOCK",Path(directory)/"lock"), \
+             patch.object(update,"job_context",return_value={"source":"scheduled","auto_reboot":False,"include_os":False,"include_app":True}), \
+             patch.object(update,"updater_available",return_value=True), \
+             patch.object(update,"install_packages") as os_update, \
+             patch.object(update,"apt") as apt, \
+             patch.object(update,"state"), patch.object(update,"finish") as finish, \
+             patch.object(update.subprocess,"run") as run:
+            self.assertEqual(update.main(),0)
+            os_update.assert_not_called()
+            apt.assert_not_called()
+            self.assertEqual(run.call_args.args[0][:3],["/usr/bin/python3",update.APP_UPDATER,"scheduled"])
+            self.assertEqual(run.call_args.kwargs["pass_fds"],(int(run.call_args.args[0][-1]),))
+            finish.assert_called_once()
 
     def test_reboot_opt_in_and_marker(self):
         for source,opt_in,marker,expected in (("manual",True,True,False),("scheduled",False,True,False),

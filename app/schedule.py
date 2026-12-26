@@ -3,7 +3,7 @@ import datetime as dt
 import fcntl
 from zoneinfo import ZoneInfo
 
-from common import LOCK, SCHEDULE_STATE, atomic_json, read_json, schedule_settings, utc_now
+from common import LOCK, APP_TRANSACTION, SCHEDULE_STATE, atomic_json, read_json, schedule_settings, utc_now
 from control import queue_update, reboot_pending, update_busy
 
 WINDOW = dt.timedelta(minutes=30)
@@ -63,14 +63,14 @@ def tick(now=None):
             atomic_json(SCHEDULE_STATE,{**info,"state":"missed","time":utc_now(),
                          "message":"Scheduled update missed its 30-minute start window."})
             return 0
-        if update_busy() or reboot_pending():
+        if APP_TRANSACTION.exists() or update_busy() or reboot_pending():
             return 0
         # Claim durably before starting the existing worker; no duplicate if
         # the machine restarts during the claim or the DST hour repeats.
         atomic_json(SCHEDULE_STATE,{**info,"state":"claimed","time":utc_now(),
-                    "message":"Scheduled OS update claimed."})
+                    "message":"Scheduled update claimed."})
         try:
-            queue_update("scheduled",due["occurrence"],cfg["auto_reboot"])
+            queue_update("scheduled",due["occurrence"],cfg["auto_reboot"],cfg.get("include_os",True),cfg.get("include_app",False))
         except Exception as exc:
             atomic_json(SCHEDULE_STATE,{**info,"state":"failed","time":utc_now(),
                         "message":"Could not start scheduled update."})

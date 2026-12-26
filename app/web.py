@@ -7,7 +7,7 @@ from flask import Flask, abort, make_response, redirect, render_template, reques
 from werkzeug.middleware.proxy_fix import ProxyFix
 from common import AUTH, CONTROL, STATE, rpc, hostname_aliases
 
-APP_VERSION="0.1.7"
+APP_VERSION="0.1.8"
 DB=STATE/"web/sessions.db"
 COOKIE="sk_session"
 app=Flask(__name__)
@@ -167,8 +167,8 @@ def action():
     if not s or not s["actor"]: return redirect(url_for("login"))
     if not csrf_valid(s): abort(403)
     a=request.form.get("action","")
-    if a not in ("set_url","set_rotation","set_hostname","set_schedule","restart","reboot","update"): abort(400)
-    if a in ("set_hostname","reboot","update") and request.form.get("confirm")!="yes":
+    if a not in ("set_url","set_rotation","set_hostname","set_schedule","restart","reboot","update","app_update"): abort(400)
+    if a in ("set_hostname","reboot","update","app_update") and request.form.get("confirm")!="yes":
         return redirect(url_for("dashboard",notice="Confirm the requested operation first.",failed=1))
     payload={"action":a}
     if a=="set_url": payload["url"]=request.form.get("url","")
@@ -176,7 +176,8 @@ def action():
     if a=="set_hostname": payload["hostname"]=request.form.get("hostname","")
     if a=="set_schedule":
         payload.update(enabled=request.form.get("enabled")=="yes",weekday=request.form.get("weekday",""),
-                       time=request.form.get("time",""),auto_reboot=request.form.get("auto_reboot")=="yes")
+                       time=request.form.get("time",""),auto_reboot=request.form.get("auto_reboot")=="yes",
+                       include_os=request.form.get("include_os")=="yes",include_app=request.form.get("include_app")=="yes")
     try: result=rpc(CONTROL,payload)
     except (OSError,ValueError): result={"ok":False,"message":"Control service unavailable."}
     return redirect(url_for("dashboard",notice=result.get("message","Operation requested."),failed=0 if result.get("ok") else 1))

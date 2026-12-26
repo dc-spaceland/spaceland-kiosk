@@ -5,7 +5,7 @@ import shutil
 import subprocess
 
 from common import UPDATE, SCHEDULE_STATE, LOCK, atomic_json, read_json, utc_now, boot_id
-from control import kioskctl, SERVICE, SYSTEMCTL, run
+from control import kioskctl, SERVICE, SYSTEMCTL, run, APP_UPDATER, updater_available
 
 def job_context():
     queued=read_json(UPDATE,{})
@@ -16,8 +16,10 @@ def job_context():
             raise ValueError("Scheduled update claim is missing or from a previous boot.")
         return {"source":"scheduled","occurrence":claim["occurrence"],
                 "revision":claim["revision"],"date":claim["date"],
-                "auto_reboot":queued.get("auto_reboot") is True}
-    return {"source":"manual","auto_reboot":False}
+                "auto_reboot":queued.get("auto_reboot") is True,
+                "include_os":queued.get("include_os",True) is True,
+                "include_app":queued.get("include_app",False) is True}
+    return {"source":"manual","auto_reboot":False,"include_os":True,"include_app":False}
 
 def state(job,s,m):
     info={**job,"state":s,"message":m,"time":utc_now()}
@@ -59,7 +61,7 @@ def install_packages(job):
     return 0,True
 
 def finish(job):
-    if job["source"]=="scheduled" and job["auto_reboot"] and os.path.exists("/run/reboot-required"):
+    if job["source"]=="scheduled" and job.get("include_os",True) and job["auto_reboot"] and os.path.exists("/run/reboot-required"):
         try:
             run(["/usr/bin/systemd-run","--quiet","--collect","--unit=spaceland-kiosk-reboot",
                  "--on-active=5s","--timer-property=AccuracySec=1s","--timer-property=RemainAfterElapse=no",
@@ -67,9 +69,11 @@ def finish(job):
         except (OSError,subprocess.SubprocessError):
             state(job,"succeeded","Packages installed; automatic reboot could not be queued. Reboot manually.")
         else:
-            state(job,"succeeded","Scheduled OS update succeeded; required reboot queued.")
+            state(job,"succeeded","Scheduled updates succeeded; required reboot queued.")
     else:
-        state(job,"succeeded","Packages installed. Review reboot requirements; no automatic reboot.")
+        message=("Selected updates completed. Review reboot requirements; no automatic reboot."
+                 if job.get("include_app") else "Packages installed. Review reboot requirements; no automatic reboot.")
+        state(job,"succeeded",message)
 
 def main():
     with open(LOCK,"a") as lock:
@@ -82,17 +86,33 @@ def main():
             atomic_json(SCHEDULE_STATE,orphan)
             atomic_json(UPDATE,{**orphan,"source":"scheduled"})
             return 1
-        try:
-            result,finished=install_packages(job)
-        except subprocess.CalledProcessError:
-            state(job,"failed","Package manager returned an error. Inspect the update service journal."); return 1
-        except Exception:
-            state(job,"failed","Update interrupted or failed. Inspect the update service journal."); return 1
-        finally:
-            try: apt("clean")
-            except Exception: pass
-        if finished:
-            finish(job)
-        return result
+        # OS packages first, then the signed application. A failed or
+        # partially completed selected scope prevents automatic reboot.
+        if job.get("include_os",True):
+            try:
+                result,finished=install_packages(job)
+            except subprocess.CalledProcessError:
+                state(job,"failed","Package manager returned an error. Inspect the update service journal."); return 1
+            except Exception:
+                state(job,"failed","Update interrupted or failed. Inspect the update service journal."); return 1
+            finally:
+                try: apt("clean")
+                except Exception: pass
+            if not finished:
+                return result
+        if job.get("include_app",False):
+            state(job,"running","Checking signed application release.")
+            try:
+                if not updater_available():
+                    raise RuntimeError("Signed updater is unavailable.")
+                # The stable bootstrap inherits this exact lock descriptor;
+                # no lock release/race between OS and application scopes.
+                fd=lock.fileno()
+                subprocess.run(["/usr/bin/python3",APP_UPDATER,"scheduled",str(fd)],
+                               pass_fds=(fd,),check=True,timeout=900)
+            except (OSError,RuntimeError,subprocess.SubprocessError):
+                state(job,"failed","Scheduled application update failed. Inspect application update status and journal."); return 1
+        finish(job)
+        return 0
 
 if __name__=="__main__": raise SystemExit(main())

@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 umask 022
 SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-VERSION=0.1.7
+VERSION=0.1.8
 BASE=/opt/spaceland-kiosk
 STATE=/var/lib/spaceland-kiosk
 DISPLAY=/home/kiosk/.config/systemd/user/spaceland-kiosk-display.service
@@ -109,6 +109,7 @@ if [[ -e /etc/nginx/sites-enabled/default || -L /etc/nginx/sites-enabled/default
 fi
 ln -s /etc/nginx/sites-available/spaceland-kiosk /etc/nginx/sites-enabled/spaceland-kiosk
 nginx -t
+bash "$SOURCE/install-app-updater.sh"
 systemctl daemon-reload
 systemctl enable --now spaceland-kiosk-auth.socket spaceland-kiosk-control.socket spaceland-kiosk-web.service spaceland-kiosk-schedule.timer
 systemctl enable nginx

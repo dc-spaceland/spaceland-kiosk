@@ -1,0 +1,15 @@
+[Unit]
+Description=Recover interrupted Spaceland Kiosk application activation
+After=local-fs.target
+Before=spaceland-kiosk-web.service lightdm.service spaceland-kiosk-schedule.timer spaceland-kiosk-app-update.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 /opt/spaceland-kiosk/bootstrap/app-updater.py recover
+RemainAfterExit=yes
+TimeoutStartSec=60
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

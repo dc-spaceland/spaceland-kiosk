@@ -1,6 +1,6 @@
 # Spaceland Kiosk — hardware-test repository
 
-Current application: v0.1.7. This is a development prototype, not a production image.
+Current application: v0.1.8. This is a development prototype, not a production image.
 
 This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
 
@@ -13,7 +13,8 @@ This package installs the first administration prototype onto the **already prep
 - Confirmed hostname change and reboot from System. Updates the OS hostname, Debian local hosts mapping, DHCPv4 hostname settings for saved Ethernet/Wi-Fi DHCP profiles, and HTTPS certificate (retains the private key).
 - Status for the browser user service, CPU, RAM, temperature, uptime and free root storage.
 - Manual APT OS/Chromium update, using existing package sources. This checks available space and dpkg state, simulates a regular upgrade, refuses proposed removals/downgrades, preserves existing package configuration files, and restarts the browser if its package changed. No automatic reboot. Status is recorded and shown on the dashboard. This is not yet the application-release update mechanism.
-- Weekly scheduled OS updates, disabled initially; suggested Monday 03:00 in device local time. Optional auto-reboot only after a successful scheduled update if `/run/reboot-required` exists. Scheduled and manual updates use the same APT worker and exclusive lock.
+- Weekly scheduled OS and/or signed application updates, disabled initially; suggested Monday 03:00 in device local time. Optional auto-reboot only after a successful scheduled update if `/run/reboot-required` exists. Scheduled and manual updates use the same APT worker and exclusive lock.
+- Manual and scheduled signed application updates from stable public GitHub releases. A separately installed root-owned bootstrap verifies the Ed25519 signature, manifest compatibility, exact archive size and SHA-256, and validates extraction before activation. It checks local web/broker/display-service readiness, observes stability for 60 seconds, and rolls back failed or interrupted activations.
 - Root-owned application code and configuration, fixed privileged operation allowlist, separate unprivileged web and display users, CSRF-protected actions and time-limited sessions.
 
 The existing LightDM, labwc, cursor hiding, DNS/DHCP, profile and graphical autostart remain untouched. Chromium's existing kiosk flags and profile are retained. The installer adds a managed Chromium policy disabling its password manager; it does not erase existing passwords or cookies. No extension, native messaging, exposed DevTools port, or browser TLS bypass.
@@ -44,8 +45,10 @@ git pull --ff-only
 sudo apt-get install --no-install-recommends wlr-randr
 sudo apt-get clean
 sudo bash update.sh
-# One-time scheduler platform migration for v0.1.7 and later:
+# One-time scheduler platform migration for v0.1.7 and later (if not already done):
 sudo bash install-scheduler.sh
+# One-time stable signed-updater platform migration for v0.1.8 and later:
+sudo bash install-app-updater.sh
 ```
 
 The updater exports the checked-out Git commit into a root-owned release under /opt/spaceland-kiosk/releases, switches the current symlink, restarts the web service, and checks the local setup page. It restarts the display only if the Chromium launcher, output rotation helper or shared code changed. It preserves the previous release, configuration, sessions, certificates, Chromium profile, and OS settings. If startup fails its rollback restores the previous application. This is for trusted, manually reviewed development revisions only, not a production automatic-update mechanism.
@@ -99,11 +102,11 @@ sudo openssl x509 -in /etc/spaceland-kiosk/tls/server.crt -noout -sha256 -finger
 sudo journalctl -u spaceland-kiosk-reboot.service -n 80 --no-pager
 ```
 
-## Scheduled OS updates
+## Scheduled updates
 
-Under **Software updates → Automatic OS updates**, choose a weekday and
+Under **Software updates → Automatic updates**, choose a weekday and
 device-local time. Scheduling is disabled initially and defaults to Monday
-03:00, automatic reboot off. The scheduler timer is installed automatically
+03:00, automatic reboot off. Select OS/Chromium packages, the kiosk application, or both. Existing schedules retain their OS-only scope unless changed explicitly. The scheduler timer is installed automatically
 on new test installations; existing installations need the one-time
 `install-scheduler.sh` migration after deploying the application.
 
@@ -113,9 +116,8 @@ valid local minute. A busy device can start within 30 minutes of the scheduled
 slot; missed windows are reported rather than caught up later.
 APT uses its normal bounded network retries. Failed jobs are recorded, not
 automatically rerun. Manual updates never reboot. A scheduled update reboots
-only if explicitly opted in, the update succeeds, and the OS has
-`/run/reboot-required`. Kernel-version inference and signed application-release
-updates remain future work.
+only if explicitly opted in, every selected scope succeeds, OS updates were selected, and the OS has
+`/run/reboot-required`. Kernel-version inference remains future work.
 
 For a hardware test, configure an unused slot a few minutes in the future,
 disable automatic reboot, sign out and confirm the scheduled job runs.
@@ -125,6 +127,67 @@ Disable the temporary schedule afterward or set the intended weekly time.
 systemctl list-timers spaceland-kiosk-schedule.timer --no-pager
 sudo journalctl -u spaceland-kiosk-schedule.service -u spaceland-kiosk-os-update.service -n 80 --no-pager
 ```
+
+## Signed application releases
+
+The public verification key is installed by `install-app-updater.sh` into
+`/opt/spaceland-kiosk/bootstrap/release-signing.pub` along with the stable
+updater and boot recovery units. Verify its SHA-256 fingerprint independently
+when installing this migration. Do not copy the private signing key to any Pi.
+The bootstrap and public key are never included in remotely replaceable releases.
+Any change to the bootstrap/platform requires explicit locally reviewed
+installation; major schema changes are not supported by bootstrap API 1.
+
+On the trusted signing workstation, clone/pull the reviewed source and run
+the publisher as a regular user:
+
+```bash
+cd ~/spaceland-kiosk
+git pull --ff-only
+bash make-release.sh ~/kiosk-signing/release-signing.key ~/kiosk-signing/v0.1.8
+```
+
+The publisher signs the exact canonical manifest using the encrypted private
+key and verifies it against the pinned public key before it returns. Choose a
+new output directory outside the clone and use the actual version in app/web.py.
+It exports only committed app files, not configuration, Git history, or keys.
+
+Publish a normal (not draft or prerelease) GitHub release tagged at that same
+commit with the exact version, e.g. v0.1.8, and attach **manifest.json,
+manifest.sig, spaceland-kiosk.tar.gz**. Using an authenticated GitHub CLI on
+the signing workstation is optional:
+
+```bash
+gh release create v0.1.8 \
+  ~/kiosk-signing/v0.1.8/{manifest.json,manifest.sig,spaceland-kiosk.tar.gz} \
+  --target "$(git rev-parse HEAD)" --title "v0.1.8" --notes "Reviewed kiosk release"
+```
+
+On the Pi, select **Update application**. Only a strictly newer stable signed
+version can install. A same-version release verifies the manifest and reports
+that the device is current. A later signed version is necessary to test actual
+activation. Application updates require free space for the small archive,
+extraction and 128 MiB headroom. The existing lock blocks conflicting actions
+during activation. Failed activation restores the prior release; a durable
+transaction triggers recovery before the web, display manager or scheduler
+starts on the next boot. Previously failed versions require manual retry.
+Configuration, certificates, Chromium profiles and session state stay on the
+device outside the signed artifact. Only compatible state-schema-1 releases
+are allowed. There is no automatic trust-key rotation in this prototype.
+
+Diagnostics:
+```bash
+systemctl status spaceland-kiosk-app-recovery.service --no-pager
+sudo journalctl -u spaceland-kiosk-app-update.service -u spaceland-kiosk-app-recovery.service -n 80 --no-pager
+sudo cat /var/lib/spaceland-kiosk/application-update.json
+```
+
+Scheduled app updates are run by the existing update service; its journal shows
+the signed updater output. Use the dashboard or SSH to check results. Actual
+GitHub downloads, application activation and boot recovery must be tested on
+the Pi. A failed activation recovery can be retried via the dashboard's app
+update button or by rebooting; do not deploy a development revision on top of
+an incomplete transaction.
 
 ## Hardware test sequence
 
@@ -162,7 +225,7 @@ For display-only recovery, run `sudo bash restore-display.sh`. This restores the
 
 ## Deferred scope
 
-- Signed application releases, manual/scheduled application updates, kernel-version reboot inference, and rollback.
+- Real signed-release hardware integration and interrupted activation/power recovery testing, kernel-version reboot inference, and explicit trust-key rotation.
 - First-boot per-device hostname and account provisioning, mass-deployment image creation, per-device credentials/certificates and certificate rotation, full replication hygiene.
 - Additional display controls (zoom/refresh, clearing/resetting browser state) and error recovery behavior beyond the proven service crash restart.
 - Full feature acceptance, security review, power interruption testing, sustained idle display testing and 8 GB production-image size verification.
