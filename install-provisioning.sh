@@ -4,6 +4,7 @@
 set -Eeuo pipefail
 umask 022
 SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source "$SOURCE/platform/provisioning-boot.sh"
 BASE=/opt/spaceland-kiosk
 BOOT="$BASE/bootstrap"
 STATE=/var/lib/spaceland-kiosk
@@ -26,6 +27,9 @@ for unit in spaceland-kiosk-os-update.service spaceland-kiosk-app-update.service
 done
 init_state="$(systemctl show -p ActiveState --value "$INIT" 2>/dev/null || true)"
 [[ -z "$init_state" || "$init_state" == inactive ]] || fail "Initialization unit is already running; review before retrying."
+for unit in nginx.service spaceland-kiosk-web.service; do
+    [[ "$(systemctl is-enabled "$unit" 2>/dev/null || true)" == enabled ]] || fail "Expected the existing $unit to be enabled."
+done
 GATES=(nginx.service spaceland-kiosk-web.service spaceland-kiosk-os-update.service spaceland-kiosk-schedule.service spaceland-kiosk-app-update.service)
 # Require fresh destination files rather than overwrite an existing platform.
 declare -a created=()
@@ -66,6 +70,7 @@ rollback() {
     systemctl daemon-reload || true
     kctl daemon-reload || true
     systemctl disable --now "$INIT" >/dev/null 2>&1 || true
+    systemctl enable nginx.service spaceland-kiosk-web.service >/dev/null 2>&1 || true
     for target in "${created[@]}"; do rm -f -- "$target"; done
     if [[ "$marker_created" == yes ]]; then rm -f "$STATE/provisioned.json"; fi
     rm -f /run/spaceland-kiosk-ready
@@ -87,7 +92,7 @@ python3 -B "$SOURCE/platform/provision.py" adopt
 copy "$SOURCE/platform/provision.py" "$BOOT/provision.py"
 copy "$SOURCE/platform/provision-display.py" "$BOOT/provision-display.py"
 copy "$SOURCE/platform/$INIT" "$SYSTEM/$INIT"
-systemctl daemon-reload
+configure_startup_chain
 systemd-analyze verify --man=no "$SYSTEM/$INIT"
 systemctl start "$INIT"
 [[ -f /run/spaceland-kiosk-ready ]] || fail "Initialization did not report readiness."
@@ -100,7 +105,7 @@ done
 copy "$SOURCE/platform/provisioning-lightdm.conf" "$SYSTEM/lightdm.service.d/$NAME"
 copy "$SOURCE/platform/provisioning-display.conf" "$USER_SYSTEM/spaceland-kiosk-display.service.d/$NAME"
 systemctl daemon-reload
-systemctl enable "$INIT"
+verify_startup_chain
 # Include the graphical and multi-user boot targets after enabling the unit.
 # This is intended to catch ordering cycles before the next reboot.
 systemd-analyze verify --man=no multi-user.target graphical.target "$INIT" lightdm.service "${GATES[@]}"
