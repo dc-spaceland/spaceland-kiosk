@@ -12,6 +12,11 @@ new password from Imager. Its password field is replaced with a lock marker
 (not a retained hash), its home is empty, and console autologin is disabled.
 The saved reference LightDM configuration is restored before graphical login
 on a sealed first boot, because userconf can reset the autologin configuration.
+Cloud-init's package update/install module is removed from the sealed image:
+Imager may request avahi-daemon, which the builder requires to be preinstalled.
+This avoids early APT failures when the network or system clock is not ready.
+All other Cloud-init modules and strict completion checks remain in place;
+normal package management uses the kiosk's signed-repository OS updater.
 
 ## Capture and build on a Linux workstation
 
