@@ -49,23 +49,26 @@ def account_files(source):
             "Another account shares the pi primary group.")
     require(any(row[0] == "pi" and row[2] == pi_gid for row in groups),
             "Unexpected pi primary group.")
-    # Remove pi entirely so Imager can create it with its supplied password,
-    # rather than relying on existing-user password behavior in Cloud-init.
-    users = [row for row in users if row[0] != "pi"]
+    # Raspberry Pi OS userconf-pi configures the existing UID-1000
+    # account; removing it prevents Imager from setting the new password.
+    # Preserve its UID, group membership and shell, but NEVER its old hash.
+    pi = by_name["pi"]
+    require(pi[2:4] == ["1000", "1000"] and pi[5:] == ["/home/pi", "/bin/bash"],
+            "Expected the stock Raspberry Pi administrator at UID/GID 1000.")
+    require(any(row[0] == "sudo" and "pi" in row[3].split(",") for row in groups),
+            "Reference administrator is missing sudo membership.")
     for row in users:
         row[1] = "x"
-    groups = [row for row in groups if row[0] != "pi"]
+        if row[0] == "pi":
+            row[4] = ""  # Drop any reference-device personal description.
     for row in groups:
         row[1] = "x"
-        row[3] = ",".join(name for name in row[3].split(",") if name and name != "pi")
-    shadow = [row for row in shadow if row[0] != "pi"]
     for row in shadow:
-        row[1] = "!"  # All baked accounts are locked, including root.
-    gshadow = [row for row in gshadow if row[0] != "pi"]
+        row[1] = "!"  # Erase, not just prefix, every original password hash.
+        if row[0] == "pi":
+            row[2:] = ["", "0", "99999", "7", "", "", ""]
     for row in gshadow:
         row[1] = "!"
-        for field in (2, 3):
-            row[field] = ",".join(name for name in row[field].split(",") if name and name != "pi")
     require({row[0] for row in users} == {row[0] for row in shadow},
             "Local passwd and shadow entries disagree.")
     return {name: "".join(":".join(row) + "\n" for row in data)
@@ -90,13 +93,11 @@ def sanitize_accounts(source, stage):
     for name, data in files.items():
         old = (source / "etc" / name).stat()
         put(stage / "etc" / name, data, stat.S_IMODE(old.st_mode), old.st_uid, old.st_gid)
-    for name in ("subuid", "subgid"):
-        path = stage / "etc" / name
-        if path.is_file():
-            old = path.stat()
-            put(path, "".join(line + "\n" for line in path.read_text().splitlines()
-                              if line.split(":", 1)[0] != "pi"),
-                stat.S_IMODE(old.st_mode), old.st_uid, old.st_gid)
+    # The original home was excluded by rsync. Recreate an empty private
+    # directory; userconf-pi does not create a home when the name is unchanged.
+    home = stage / "home/pi"
+    make_dir(home, 0o700, 1000, 1000)
+    require(not any(home.iterdir()), "Reference administrator home is not empty.")
     return original
 
 
@@ -147,6 +148,18 @@ def copy_application(source, stage, repo):
     put(state / "image-pending", SEAL, 0o600)
     make_dir(stage / "etc/spaceland-kiosk", 0o755)
     make_dir(stage / "etc/spaceland-kiosk/tls", 0o700)
+    # userconf-pi can invoke raspi-config to disable or change LightDM
+    # autologin. Preserve the verified reference config outside its reach.
+    lightdm = source / "etc/lightdm/lightdm.conf"
+    actual = lightdm.read_text()
+    for key, wanted in (("autologin-user", "kiosk"),
+                        ("user-session", "rpd-labwc"),
+                        ("autologin-session", "rpd-labwc")):
+        found = re.findall(r"^\s*" + re.escape(key) + r"\s*=\s*([^\r\n]*)",
+                           actual, flags=re.MULTILINE)
+        require(found and all(value.strip() == wanted for value in found),
+                f"Unexpected reference LightDM setting: {key}")
+    copy_regular(lightdm, stage / "etc/spaceland-kiosk/lightdm-sealed.conf", 0o644)
 
 
 def verify_platform(stage, repo):
@@ -254,7 +267,14 @@ def audit(stage, old_host, boot, old_password_hash=b''):
                     continue
                 if needle in raw.lower() or pattern.search(raw) or (old_password_hash and old_password_hash in raw):
                     raise ValueError(f"Device-specific hostname or credential material remains: {path.relative_to(stage) if path.is_relative_to(stage) else path.relative_to(boot)}")
-    require(not (stage / "home/pi").exists(), "Reference administrator home remains.")
+    home = stage / "home/pi"
+    require(home.is_dir() and not home.is_symlink() and not any(home.iterdir()),
+            "Expected an empty administrator home.")
+    pi = [row for row in rows(stage / "etc/passwd") if row[0] == "pi"]
+    pi_shadow = [row for row in rows(stage / "etc/shadow") if row[0] == "pi"]
+    require(len(pi) == 1 and pi[0][2:4] == ["1000", "1000"] and
+            len(pi_shadow) == 1 and pi_shadow[0][1] == "!",
+            "Expected the locked UID-1000 administrator without a password hash.")
     require(not any((stage / "etc/ssh").glob("ssh_host_*")), "SSH host keys remain.")
     require(not any((stage / "etc/spaceland-kiosk/tls").iterdir()), "TLS identity remains.")
     require(not any((stage / "var/lib/cloud").iterdir()), "Cloud-init cache remains.")
