@@ -3,10 +3,15 @@
 This builds a **new 6 GiB disk image**, not a compressed copy of a deployed
 card. It is designed around the tested v0.1.9 Pi 4 reference and the corrected
 provisioning-test boot topology. It retains installed packages and the active
-application, but discards the source device's administrator account, homes,
+application, but discards the source device's administrator credentials, homes,
 browser profile, hostname, network leases/profiles, cloud-init instance state,
 SSH and TLS keys, kiosk settings, update state, and old releases. The signing
-public key is retained; no signing private key is needed.
+public key is retained; no signing private key is needed. The stock UID-1000
+`pi` account and group membership remain so Raspberry Pi OS userconf can set a
+new password from Imager. Its password field is replaced with a lock marker
+(not a retained hash), its home is empty, and console autologin is disabled.
+The saved reference LightDM configuration is restored before graphical login
+on a sealed first boot, because userconf can reset the autologin configuration.
 
 ## Capture and build on a Linux workstation
 
