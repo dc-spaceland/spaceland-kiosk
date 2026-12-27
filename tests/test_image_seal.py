@@ -20,7 +20,7 @@ imager = load("image/make-imager-manifest.py", "manifest")
 
 
 class ImageSealTests(unittest.TestCase):
-    def test_administrator_removed_and_accounts_locked(self):
+    def test_stock_administrator_retained_without_original_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory)
             (p / "passwd").write_text("root:x:0:0:root:/root:/bin/bash\npi:x:1000:1000::/home/pi:/bin/bash\nkiosk:x:1001:1001::/home/kiosk:/bin/bash\nsk-web:x:105:105::/nonexistent:/usr/sbin/nologin\n")
@@ -30,9 +30,12 @@ class ImageSealTests(unittest.TestCase):
             data, users = seal.account_files(p)
             self.assertIn("pi", users)
             for contents in data.values():
-                self.assertNotIn("pi:", contents)
                 self.assertNotIn("fakehash", contents)
-            self.assertIn("video:x:44:kiosk\n", data["group"])
+            self.assertIn("pi:x:1000:1000::/home/pi:/bin/bash\n", data["passwd"])
+            self.assertIn("pi:x:1000:\n", data["group"])
+            self.assertIn("sudo:x:27:pi\n", data["group"])
+            self.assertIn("video:x:44:pi,kiosk\n", data["group"])
+            self.assertIn("pi:!::0:99999:7:::\n", data["shadow"])
             self.assertTrue(all(line.split(":")[1] == "!" for line in data["shadow"].splitlines()))
             self.assertIn("kiosk:x:1001:1001", data["passwd"])
 
@@ -67,9 +70,19 @@ class ImageSealTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stage, boot = root / "root", root / "boot"
-            for path in (stage / "etc/ssh", stage / "etc/spaceland-kiosk/tls", stage / "var/lib/cloud", boot):
+            for path in (stage / "etc/ssh", stage / "etc/spaceland-kiosk/tls", stage / "var/lib/cloud", stage / "home/pi", boot):
                 path.mkdir(parents=True)
+            (stage / "etc/passwd").write_text("pi:x:1000:1000::/home/pi:/bin/bash\n")
+            (stage / "etc/shadow").write_text("pi:!::0:99999:7:::\n")
             seal.audit(stage, "old-kiosk", boot, b"$6$oldhash")
+            (stage / "home/pi/.ssh").mkdir()
+            with self.assertRaises(ValueError):
+                seal.audit(stage, "old-kiosk", boot, b"$6$oldhash")
+            (stage / "home/pi/.ssh").rmdir()
+            (stage / "etc/shadow").write_text("pi:$6$anything:20000:0:99999:7:::\n")
+            with self.assertRaises(ValueError):
+                seal.audit(stage, "old-kiosk", boot, b"$6$oldhash")
+            (stage / "etc/shadow").write_text("pi:!::0:99999:7:::\n")
             for secret in (b"OLD-KIOSK", b"$6$oldhash", b"-----BEGIN PRIVATE KEY-----"):
                 (stage / "etc/test").write_bytes(secret)
                 with self.assertRaises(ValueError):
