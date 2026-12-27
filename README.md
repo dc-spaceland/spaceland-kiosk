@@ -1,13 +1,13 @@
 # Spaceland Kiosk — hardware-test repository
 
-Current application: v0.1.9. This is a development prototype, not a production image.
+Current application: v0.1.10. This is a development prototype, not a production image.
 
 This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
 
 ## What is included
 
 - HTTPS dashboard served by nginx and a small Flask application. Sign in using the existing local `pi` password; verification is delegated over a Unix-domain socket to the tested PAM helper. The web application user cannot read /etc/shadow.
-- Local setup screen at startup when no URL is configured, displaying hostname, live IP addresses and certificate fingerprint. It auto-refreshes every eight seconds. HTTP listens on loopback only and exposes no administrative actions.
+- Local setup screen at startup when no URL is configured, displaying hostname, live IP addresses and certificate fingerprint. It auto-refreshes every eight seconds. The launcher requires local HTTP 200 before starting setup Chromium, observes the normal reload cycle, and allows one automatic Chromium restart per boot-local runtime if that cycle never begins. Configured destination URLs are unaffected. The journal distinguishes local HTTP readiness, navigation observed, and recovery timeout; a successful reload cycle does not prove physical rendering. HTTP listens on loopback only and exposes no administrative actions.
 - Save an HTTP/HTTPS URL and restart the existing display service. Clear the URL to return to setup. Independent restart and reboot controls.
 - Screen rotation (0°, 90°, 180°, 270°) saved independently of the URL; the existing kiosk launcher applies it to enabled Wayland outputs via wlr-randr before Chromium starts.
 - Confirmed hostname change and reboot from System. Updates the OS hostname, Debian local hosts mapping, DHCPv4 hostname settings for saved Ethernet/Wi-Fi DHCP profiles, and HTTPS certificate (retains the private key).
@@ -144,7 +144,7 @@ the publisher as a regular user:
 ```bash
 cd ~/spaceland-kiosk
 git pull --ff-only
-bash make-release.sh ~/kiosk-signing/release-signing.key ~/kiosk-signing/v0.1.9
+bash make-release.sh ~/kiosk-signing/release-signing.key ~/kiosk-signing/v0.1.10
 ```
 
 The publisher signs the exact canonical manifest using the encrypted private
@@ -153,14 +153,14 @@ new output directory outside the clone and use the actual version in app/web.py.
 It exports only committed app files, not configuration, Git history, or keys.
 
 Publish a normal (not draft or prerelease) GitHub release tagged at that same
-commit with the exact version, e.g. v0.1.9, and attach **manifest.json,
+commit with the exact version, e.g. v0.1.10, and attach **manifest.json,
 manifest.sig, spaceland-kiosk.tar.gz**. Using an authenticated GitHub CLI on
 the signing workstation is optional:
 
 ```bash
-gh release create v0.1.9 \
-  ~/kiosk-signing/v0.1.9/{manifest.json,manifest.sig,spaceland-kiosk.tar.gz} \
-  --target "$(git rev-parse HEAD)" --title "v0.1.9" --notes "Reviewed kiosk release"
+gh release create v0.1.10 \
+  ~/kiosk-signing/v0.1.10/{manifest.json,manifest.sig,spaceland-kiosk.tar.gz} \
+  --target "$(git rev-parse HEAD)" --title "v0.1.10" --notes "Reviewed kiosk release"
 ```
 
 On the Pi, select **Update application**. Only a strictly newer stable signed
