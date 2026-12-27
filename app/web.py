@@ -6,11 +6,13 @@ import psutil
 from flask import Flask, abort, make_response, redirect, render_template, request, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 from common import AUTH, CONTROL, STATE, rpc, hostname_aliases
+from setup_navigation import NavigationTracker, valid_token
 
-APP_VERSION="0.1.9"
+APP_VERSION="0.1.10"
 DB=STATE/"web/sessions.db"
 COOKIE="sk_session"
 app=Flask(__name__)
+setup_navigation = NavigationTracker()
 # Embed the small original logo from a local asset. The same markup also
 # works on the loopback setup screen, whose HTTP routes intentionally permit
 # only the setup page and its stylesheet. No extra route or external request.
@@ -98,10 +100,21 @@ def forbidden(error):
 @app.get("/setup")
 def setup():
     if request.remote_addr not in ("127.0.0.1","::1"): abort(404)
+    # Only the local launcher probes navigation liveness. Keep the normal
+    # untagged health check and setup document unchanged.
+    launch = request.args.get("launch")
+    probe = request.args.get("probe")
+    if probe is not None:
+        if launch is not None or not valid_token(probe): abort(400)
+        return "", 204 if setup_navigation.confirmed(probe) else 202
+    if launch is not None and not valid_token(launch): abort(400)
     try: fingerprint=(STATE/"certificate-fingerprint").read_text().strip()
     except OSError: fingerprint="Unavailable"
-    return render_template("setup.html",hostname=socket.gethostname(),
+    page = render_template("setup.html",hostname=socket.gethostname(),
                            addresses=local_addresses(),fingerprint=fingerprint)
+    if launch is not None and request.method == "GET":
+        setup_navigation.observe(launch)
+    return page
 
 def throttled(source):
     with db() as c:
