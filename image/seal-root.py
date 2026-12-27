@@ -186,6 +186,46 @@ def verify_platform(stage, repo):
                 f"Outdated direct multi-user startup link: {name}")
 
 
+def disable_cloud_package_install(text):
+    """Keep identity provisioning independent of software repository access."""
+    lines = text.splitlines(keepends=True)
+    module = re.compile(r"^\s*-\s+package[-_]update[-_]upgrade[-_]install\s*(?:#.*)?$")
+    matches = [i for i, line in enumerate(lines) if module.fullmatch(line.rstrip("\r\n"))]
+    require(len(matches) == 1, "Expected exactly one Cloud-init package-install module.")
+    index = matches[0]
+    preceding_keys = [line.split(":", 1)[0] for line in lines[:index]
+                      if re.match(r"^[a-zA-Z_][a-zA-Z0-9_-]*:", line)]
+    require(preceding_keys and preceding_keys[-1] == "cloud_final_modules",
+            "Cloud-init package-install module is in an unexpected stage.")
+    lines[index] = "  # Kiosk packages are preinstalled; use the kiosk OS updater.\n"
+    return "".join(lines)
+
+
+def require_installed_package(status, name):
+    for stanza in re.split(r"\n\s*\n", status):
+        if (re.search(r"^Package: " + re.escape(name) + r"$", stanza, re.MULTILINE)
+                and re.search(r"^Status: (?:install|hold) ok installed$", stanza, re.MULTILINE)):
+            return
+    raise ValueError(f"Required baked package is not installed: {name}")
+
+
+def configure_cloud_init(stage):
+    # Imager may include avahi-daemon in its user-data packages list. It
+    # is already baked into this image, so APT must not run during first
+    # boot (repository access and a synchronized clock are not guaranteed).
+    require_installed_package((stage / "var/lib/dpkg/status").read_text(), "avahi-daemon")
+    path = stage / "etc/cloud/cloud.cfg"
+    require(path.is_file() and not path.is_symlink(), "Missing stock Cloud-init config.")
+    # Fail rather than silently overriding an unexpected distro config.
+    for dropin in (stage / "etc/cloud/cloud.cfg.d").glob("*.cfg"):
+        require(not re.search(r"^cloud_final_modules:", dropin.read_text(), re.MULTILINE),
+                "Unexpected Cloud-init final module list override.")
+    old = path.stat()
+    put(path, disable_cloud_package_install(path.read_text()),
+        stat.S_IMODE(old.st_mode), old.st_uid, old.st_gid)
+    print("PASS: preinstalled avahi-daemon; first boot does not run APT.", flush=True)
+
+
 def clean_system(stage):
     etc = stage / "etc"
     put(etc / "hostname", PLACEHOLDER + "\n")
@@ -299,6 +339,7 @@ def main():
     display_home(source, stage, users, repo)
     copy_application(source, stage, repo)
     clean_system(stage)
+    configure_cloud_init(stage)
     fstab = rewrite_fstab((stage / "etc/fstab").read_text(), boot_uuid, root_uuid)
     put(stage / "etc/fstab", fstab)
     cmdline = rewrite_cmdline((boot / "cmdline.txt").read_text(), root_uuid)
