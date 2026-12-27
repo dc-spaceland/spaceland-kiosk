@@ -39,6 +39,29 @@ class ImageSealTests(unittest.TestCase):
             self.assertTrue(all(line.split(":")[1] == "!" for line in data["shadow"].splitlines()))
             self.assertIn("kiosk:x:1001:1001", data["passwd"])
 
+    def test_first_boot_package_install_removed_only(self):
+        text = ("cloud_init_modules:\n  - users_groups\ncloud_final_modules:\n"
+                "  - package_update_upgrade_install\n  - scripts_user\n")
+        updated = seal.disable_cloud_package_install(text)
+        self.assertNotIn("package_update_upgrade_install", updated)
+        self.assertIn("  - users_groups\n", updated)
+        self.assertIn("  - scripts_user\n", updated)
+        self.assertIn("cloud_final_modules:\n", updated)
+        with self.assertRaises(ValueError):
+            seal.disable_cloud_package_install(text.replace("cloud_final_modules:", "cloud_config_modules:"))
+        with self.assertRaises(ValueError):
+            seal.disable_cloud_package_install(text.replace("  - package_update_upgrade_install\n", ""))
+        with self.assertRaises(ValueError):
+            seal.disable_cloud_package_install(text + "  - package_update_upgrade_install\n")
+
+    def test_preinstalled_package_required(self):
+        text = "Package: avahi-daemon\nStatus: install ok installed\nVersion: 0.8-16\n"
+        seal.require_installed_package(text, "avahi-daemon")
+        with self.assertRaises(ValueError):
+            seal.require_installed_package(text.replace("ok installed", "ok not-installed"), "avahi-daemon")
+        with self.assertRaises(ValueError):
+            seal.require_installed_package(text, "unknown-package")
+
     def test_partition_mapping(self):
         fstab = "proc /proc proc defaults 0 0\nPARTUUID=981d6302-01 /boot/firmware vfat defaults 0 2\nPARTUUID=981d6302-02 / ext4 defaults,noatime 0 1\n"
         rewritten = seal.rewrite_fstab(fstab, "aabbccdd-01", "aabbccdd-02")
