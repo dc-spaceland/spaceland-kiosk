@@ -34,6 +34,8 @@ PENDING = STATE / "image-pending"
 READY = Path("/run/spaceland-kiosk-ready")
 LOCK = Path("/run/lock/spaceland-kiosk.lock")
 MACHINE_ID = Path("/etc/machine-id")
+LIGHTDM_CONFIG = Path("/etc/lightdm/lightdm.conf")
+LIGHTDM_SEALED = Path("/etc/spaceland-kiosk/lightdm-sealed.conf")
 SYSTEMCTL = "/usr/bin/systemctl"
 NM = "/usr/bin/nmcli"
 OPENSSL = "/usr/bin/openssl"
@@ -144,6 +146,22 @@ def safe_display_config(text):
         return bool(found) and all(v.strip() == expected for v in found)
     return (only("autologin-user", "kiosk") and only("user-session", "rpd-labwc")
             and only("autologin-session", "rpd-labwc"))
+
+
+def restore_sealed_display_config():
+    """Preserve kiosk-only autologin after Raspberry Pi's first-boot userconf."""
+    if not PENDING.exists():
+        return
+    safe_path(PENDING, private=True)
+    require(PENDING.read_bytes() == SEAL, "Invalid image seal.")
+    safe_path(LIGHTDM_SEALED)
+    safe_path(LIGHTDM_CONFIG)
+    approved = LIGHTDM_SEALED.read_bytes()
+    require(safe_display_config(approved.decode()),
+            "Sealed LightDM configuration does not restrict autologin to kiosk.")
+    if LIGHTDM_CONFIG.read_bytes() != approved:
+        atomic_write(LIGHTDM_CONFIG, approved)
+        print("PASS: restored kiosk-only graphical auto-login after OS user setup.", flush=True)
 
 
 def verify_display():
@@ -383,6 +401,7 @@ def main():
     require(args in (["check"], ["adopt"], ["boot"], ["display-check"]),
             "Use check, adopt, boot or display-check.")
     if args == ["display-check"]:
+        restore_sealed_display_config()
         verify_display()
         return
     if args == ["check"]:
