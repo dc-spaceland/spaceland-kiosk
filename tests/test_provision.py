@@ -76,6 +76,33 @@ class ProvisionTests(unittest.TestCase):
         self.assertFalse(provision.safe_display_config(good + "C  autologin-user=pi\n"))
         self.assertFalse(provision.safe_display_config(good.replace("autologin-session=rpd-labwc", "")))
 
+    def test_sealed_display_repair_after_userconf(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pending, main, saved = (root / name for name in ("pending", "main.conf", "sealed.conf"))
+            good = b"[Seat:*]\nuser-session=rpd-labwc\nautologin-user=kiosk\nautologin-session=rpd-labwc\n"
+            saved.write_bytes(good)
+            main.write_bytes(good.replace(b"autologin-user=kiosk", b"#autologin-user="))
+            with patch.multiple(provision, PENDING=pending, LIGHTDM_CONFIG=main, LIGHTDM_SEALED=saved), \
+                 patch.object(provision, "safe_path"), \
+                 patch.object(provision, "atomic_write") as write:
+                provision.restore_sealed_display_config()
+                write.assert_not_called()  # Existing kiosks are not altered.
+                pending.write_bytes(provision.SEAL)
+                provision.restore_sealed_display_config()
+                write.assert_called_once_with(main, good)
+                write.reset_mock()
+                main.write_bytes(good)
+                provision.restore_sealed_display_config()
+                write.assert_not_called()
+                saved.write_bytes(good.replace(b"autologin-user=kiosk", b"autologin-user=pi"))
+                with self.assertRaises(provision.ProvisionError):
+                    provision.restore_sealed_display_config()
+                write.assert_not_called()
+                pending.write_bytes(b"invalid")
+                with self.assertRaises(provision.ProvisionError):
+                    provision.restore_sealed_display_config()
+
     @staticmethod
     def display_module():
         path = Path(__file__).resolve().parents[1] / "platform" / "provision-display.py"
