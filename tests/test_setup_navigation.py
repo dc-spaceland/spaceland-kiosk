@@ -91,6 +91,9 @@ class LaunchTests(unittest.TestCase):
         rotation = patch.object(launch, "apply_rotation")
         rotation.start()
         self.addCleanup(rotation.stop)
+        monitor = patch.object(launch, "watch_rotation")
+        self.monitor = monitor.start()
+        self.addCleanup(monitor.stop)
 
     def browser(self):
         browser = Mock()
@@ -167,12 +170,13 @@ class LaunchTests(unittest.TestCase):
              patch.object(launch, "settings", return_value=("https://example.test", "90")), \
              patch.object(launch, "apply_rotation") as rotate, \
              patch.object(launch, "run_setup") as setup, \
-             patch.object(launch.os, "execv", side_effect=SystemExit(0)) as execv:
-            with self.assertRaises(SystemExit):
-                launch.main()
+             patch.object(launch.subprocess, "Popen", return_value=self.browser()) as spawn:
+            self.assertEqual(launch.main(), 0)
             rotate.assert_called_once_with("90")
             setup.assert_not_called()
-            args = execv.call_args.args[1]
+            self.monitor.assert_called_once()
+            self.assertEqual(self.monitor.call_args.args[0], "90")
+            args = spawn.call_args.args[0]
             self.assertEqual(args[-1], "https://example.test")
             self.assertIn(f"--user-data-dir={home}/.local/share/spaceland-kiosk/chromium", args)
 
