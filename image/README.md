@@ -68,3 +68,21 @@ rotation, session, or update history remains. Check reboot persistence,
 display behavior, admin access, and console login. Compare device identities
 with the reference without sharing private material. The new card is a test
 candidate and must pass these checks before fleet deployment.
+
+
+## Share a portable deployment archive
+
+After building and verifying a sealed image, create a plain tar archive for
+another Linux workstation (the image inside is already compressed):
+
+```bash
+python3 image/portable-image.py package /path/to/sealed-output /path/to/spaceland-kiosk-portable.tar
+```
+
+The archive contains only the sealed image, icon, checksum, manifest metadata,
+launcher, and Linux instructions. It deliberately omits the builder's absolute
+file URLs and private reference material. After extraction, the recipient runs
+`python3 portable-image.py launch` from the extracted `spaceland-kiosk` directory.
+The launcher verifies the compressed image hash, writes a fresh local manifest,
+and opens Raspberry Pi Imager 2.x. The image's original extracted hash, size,
+and cloud-init customization format remain unchanged.
