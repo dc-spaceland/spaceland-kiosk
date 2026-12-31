@@ -8,7 +8,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from common import AUTH, CONTROL, STATE, rpc, hostname_aliases
 from setup_navigation import NavigationTracker, valid_token
 
-APP_VERSION="0.1.10"
+APP_VERSION="0.1.11"
 DB=STATE/"web/sessions.db"
 COOKIE="sk_session"
 app=Flask(__name__)

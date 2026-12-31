@@ -1,6 +1,6 @@
 # Spaceland Kiosk — hardware-test repository
 
-Current application: v0.1.10. This is a development prototype, not a production image.
+Current application: v0.1.11. This is a development prototype, not a production image.
 
 This package installs the first administration prototype onto the **already prepared** Raspberry Pi 4/5, Raspberry Pi OS Trixie 64-bit, with the existing kiosk account, labwc autostart, Chromium service and local pi administrator. It is not a fresh-image provisioning tool or a production release.
 
@@ -9,7 +9,7 @@ This package installs the first administration prototype onto the **already prep
 - HTTPS dashboard served by nginx and a small Flask application. Sign in using the existing local `pi` password; verification is delegated over a Unix-domain socket to the tested PAM helper. The web application user cannot read /etc/shadow.
 - Local setup screen at startup when no URL is configured, displaying hostname, live IP addresses and certificate fingerprint. It auto-refreshes every eight seconds. The launcher requires local HTTP 200 before starting setup Chromium, observes the normal reload cycle, and allows one automatic Chromium restart per boot-local runtime if that cycle never begins. Configured destination URLs are unaffected. The journal distinguishes local HTTP readiness, navigation observed, and recovery timeout; a successful reload cycle does not prove physical rendering. HTTP listens on loopback only and exposes no administrative actions.
 - Save an HTTP/HTTPS URL and restart the existing display service. Clear the URL to return to setup. Independent restart and reboot controls.
-- Screen rotation (0°, 90°, 180°, 270°) saved independently of the URL; the existing kiosk launcher applies it to enabled Wayland outputs via wlr-randr before Chromium starts. A non-blocking, 60-second startup verification corrects observed transform mismatches at most three times if desktop output configuration overrides the saved orientation.
+- Screen rotation (0°, 90°, 180°, 270°) saved independently of the URL; the existing kiosk launcher applies it to enabled Wayland outputs via wlr-randr before Chromium starts. A lifetime, event-driven Wayland subscription checks the orientation after output configuration changes, including hotplug and monitor power cycles that cause compositor events. It debounces changes, corrects only observed mismatches, and rate-limits correction attempts. No periodic output queries or Chromium restart are needed for display events.
 - Confirmed hostname change and reboot from System. Updates the OS hostname, Debian local hosts mapping, DHCPv4 hostname settings for saved Ethernet/Wi-Fi DHCP profiles, and HTTPS certificate (retains the private key).
 - Status for the browser user service, CPU, RAM, temperature, uptime and free root storage.
 - Manual APT OS/Chromium update, using existing package sources. This checks available space and dpkg state, simulates a regular upgrade, refuses proposed removals/downgrades, preserves existing package configuration files, and restarts the browser if its package changed. No automatic reboot. Status is recorded and shown on the dashboard. This is not yet the application-release update mechanism.
@@ -144,7 +144,7 @@ the publisher as a regular user:
 ```bash
 cd ~/spaceland-kiosk
 git pull --ff-only
-bash make-release.sh ~/kiosk-signing/release-signing.key ~/kiosk-signing/v0.1.10
+bash make-release.sh ~/kiosk-signing/release-signing.key ~/kiosk-signing/v0.1.11
 ```
 
 The publisher signs the exact canonical manifest using the encrypted private
@@ -153,14 +153,14 @@ new output directory outside the clone and use the actual version in app/web.py.
 It exports only committed app files, not configuration, Git history, or keys.
 
 Publish a normal (not draft or prerelease) GitHub release tagged at that same
-commit with the exact version, e.g. v0.1.10, and attach **manifest.json,
+commit with the exact version, e.g. v0.1.11, and attach **manifest.json,
 manifest.sig, spaceland-kiosk.tar.gz**. Using an authenticated GitHub CLI on
 the signing workstation is optional:
 
 ```bash
-gh release create v0.1.10 \
-  ~/kiosk-signing/v0.1.10/{manifest.json,manifest.sig,spaceland-kiosk.tar.gz} \
-  --target "$(git rev-parse HEAD)" --title "v0.1.10" --notes "Reviewed kiosk release"
+gh release create v0.1.11 \
+  ~/kiosk-signing/v0.1.11/{manifest.json,manifest.sig,spaceland-kiosk.tar.gz} \
+  --target "$(git rev-parse HEAD)" --title "v0.1.11" --notes "Reviewed kiosk release"
 ```
 
 On the Pi, select **Update application**. Only a strictly newer stable signed
@@ -194,7 +194,7 @@ an incomplete transaction.
 1. Confirm install exits successfully and the monitor shows its hostname, IP and fingerprint.
 2. From another machine, open `https://test-kiosk.example.test/` (or the actual hostname). Verify the certificate, then attempt a wrong password and sign in with the local pi password. Check unauthorized kiosk username is rejected. Do not share credentials in test reports.
 3. Set a known working destination URL from your network. Confirm Chromium changes on the monitor and the URL remains in the dashboard.
-4. Try each screen rotation and confirm the monitor orientation and URL. Restart the browser and reboot from the dashboard; verify both saved settings persist. Return rotation to 0° if desired. Rotation is applied to all enabled outputs at service startup and verified for the following 60 seconds; monitor hotplug after this window may require a browser restart. A failed rotation is logged and does not prevent Chromium from starting.
+4. Try each screen rotation and confirm the monitor orientation and URL. Restart the browser and reboot from the dashboard; verify both saved settings persist. Return rotation to 0° if desired. Rotation is applied to enabled outputs at startup and reconciled when the compositor reports output configuration events throughout uptime. Leave the Pi and browser running, turn the monitor off for at least 30 seconds after startup, and turn it back on; also disconnect/reconnect HDMI and confirm the selected transform returns after settling, without restarting Chromium. Check that a correct transform causes no reapplication and that persistent external overrides are rate-limited. A failed rotation is logged and does not prevent Chromium from starting. The existing dashboard rotation-save operation still restarts the display service.
 5. Blank the URL, save, and check the local setup screen appears again. Confirm cursor hiding and display behavior remain as previously tested.
 6. Rename the test kiosk using a unique unused hostname. Verify the actual hostname, new DNS A/PTR records, new HTTPS certificate fingerprint, and saved display settings after reboot. Confirm Chromium starts without displaying an old-hostname profile lock dialog.
 7. After those checks pass, test manual OS update during a maintenance window. Confirm dashboard status, check the update journal, and confirm the display still works. The update intentionally does not automatically restart the whole Pi.

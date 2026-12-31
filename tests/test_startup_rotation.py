@@ -1,6 +1,7 @@
 import subprocess
 import unittest
 from unittest.mock import Mock, patch
+
 import display
 
 
@@ -27,30 +28,51 @@ class ClockAndStop:
         return self.stopped
 
 
-class StartupRotationTests(unittest.TestCase):
+class FakeEvents:
+    """Move the fake clock only on an event or an armed debounce deadline."""
+    def __init__(self, clock, events):
+        self.clock = clock
+        self.events = list(events)
+        self.waits = []
+
+    def wait(self, timeout):
+        self.waits.append(timeout)
+        if not self.events:
+            raise AssertionError("unexpected wait")
+        at, event = self.events[0]
+        if timeout is not None and at > self.clock.now + timeout:
+            self.clock.now += timeout
+            return "timeout"
+        self.clock.now = max(at, self.clock.now)
+        self.events.pop(0)
+        return event
+
+
+class EventRotationTests(unittest.TestCase):
     def setUp(self):
-        binary = patch.object(display.os.path, "isfile", return_value=True)
-        binary.start()
-        self.addCleanup(binary.stop)
         self.clock = ClockAndStop()
         self.saved = Mock(return_value="270")
+        self.reconciler = display.RotationReconciler(self.clock, self.saved,
+                                                     self.clock.clock)
 
-    def run_watch(self, responses, *, duration=12, interval=2, max_corrections=3):
-        self.commands = []
-        result_iter = iter(responses)
-        last = responses[-1]
+    def run_events(self, events, responses):
+        commands = []
+        results = iter(responses)
 
         def run(args, **kwargs):
-            self.commands.append(args)
+            commands.append((self.clock.now, args))
             if len(args) == 1:
-                return Mock(stdout=next(result_iter, last))
+                value = next(results)
+                if isinstance(value, Exception):
+                    raise value
+                return Mock(stdout=value)
             return Mock(stdout="")
 
+        source = FakeEvents(self.clock, events)
         with patch.object(display.subprocess, "run", side_effect=run):
-            display.watch_rotation("270", self.clock, self.saved, duration=duration,
-                                   interval=interval, max_corrections=max_corrections,
-                                   clock=self.clock.clock)
-        return [c for c in self.commands if len(c) > 1]
+            display.watch_events(source, self.reconciler.check, self.clock,
+                                 clock=self.clock.clock)
+        return source.waits, commands
 
     def test_parser_ignores_disabled_output_and_does_not_guess_transform(self):
         text = output("HDMI-A-1", "270") + output("HDMI-A-2", "90", False)
@@ -58,50 +80,113 @@ class StartupRotationTests(unittest.TestCase):
         self.assertEqual(display.enabled_output_transforms(text),
                          {"HDMI-A-1": "270", "DP-1": None})
 
-    def test_correct_orientation_is_not_reapplied(self):
-        self.assertEqual(self.run_watch([output(rotation="270")]), [])
-        self.assertGreater(len(self.commands), 0)
-        self.assertEqual(self.clock.now, 12)
+    def test_idle_for_eight_hours_then_reconnect_restores_rotation(self):
+        night = 8 * 3600
+        waits, commands = self.run_events(
+            [(0, "change"), (night, "change"), (night + 1, "change"),
+             (night + 4, "change"), (night + 20, "stop")],
+            [output(rotation="270"), output(rotation="normal"),
+             output(rotation="270")])
+        queries = [at for at, args in commands if len(args) == 1]
+        corrections = [(at, args) for at, args in commands if len(args) > 1]
+        self.assertEqual(queries, [2, night + 3, night + 6])
+        self.assertEqual(corrections, [(night + 3, [display.WLR_RANDR,
+            "--output", "HDMI-A-1", "--transform", "270"])])
+        self.assertGreaterEqual(waits.count(None), 3)
 
-    def test_late_override_reapplies_only_mismatched_output(self):
-        correct = output(rotation="270") + output("DP-1", "270")
-        changed = output(rotation="normal") + output("DP-1", "270")
-        corrections = self.run_watch([correct, changed, correct])
-        self.assertEqual(corrections, [[display.WLR_RANDR, "--output", "HDMI-A-1",
-                                       "--transform", "270"]])
+    def test_no_events_means_no_queries(self):
+        waits, commands = self.run_events([(10000, "stop")], [])
+        self.assertEqual(waits, [None])
+        self.assertEqual(commands, [])
 
-    def test_hotplugged_output_is_checked_during_startup(self):
-        corrections = self.run_watch(["", output(rotation="normal"),
-                                      output(rotation="270")])
-        self.assertEqual(len(corrections), 1)
+    def test_disconnection_then_new_enabled_output(self):
+        _, commands = self.run_events(
+            [(0, "change"), (4, "change"), (50, "change"), (60, "stop")],
+            [output(rotation="270"), "", output("HDMI-A-2", "normal")])
+        self.assertEqual([cmd for _, cmd in commands if len(cmd) > 1],
+                         [[display.WLR_RANDR, "--output", "HDMI-A-2", "--transform", "270"]])
 
-    def test_persistent_override_is_bounded(self):
-        corrections = self.run_watch([output(rotation="normal")], duration=60)
-        self.assertEqual(len(corrections), 3)
-        self.assertLess(self.clock.now, 60)
+    def test_only_mismatched_enabled_outputs_are_changed(self):
+        _, commands = self.run_events([(0, "change"), (10, "stop")],
+            [output("HDMI-A-1", "normal") + output("DP-1", "270") +
+             output("HDMI-A-2", "90", False) + output("DP-2", None)])
+        self.assertEqual([cmd for _, cmd in commands if len(cmd) > 1],
+                         [[display.WLR_RANDR, "--output", "HDMI-A-1", "--transform", "270"]])
 
-    def test_changed_saved_setting_stops_watcher(self):
-        self.saved.return_value = "90"
-        self.assertEqual(self.run_watch([output(rotation="normal")]), [])
-        self.assertEqual(self.commands, [])
+    def test_event_burst_has_bounded_debounce(self):
+        _, commands = self.run_events(
+            [(t, "change") for t in range(10)] + [(20, "stop")],
+            [output(rotation="270"), output(rotation="270")])
+        self.assertEqual([at for at, _ in commands], [5, 11])
 
-    def test_stop_before_first_check_does_not_query_or_correct(self):
-        self.clock.stopped = True
-        self.assertEqual(self.run_watch([output(rotation="normal")]), [])
-        self.assertEqual(self.commands, [])
+    def test_persistent_override_rate_limited_then_later_event_retries(self):
+        _, commands = self.run_events(
+            [(0, "change"), (4, "change"), (8, "change"), (12, "change"),
+             (16, "change"), (80, "change"), (90, "stop")],
+            [output(rotation="normal")] * 6)
+        self.assertEqual([at for at, args in commands if len(args) > 1], [2, 6, 10, 82])
+
+    def test_setting_is_read_fresh_and_stale_value_not_applied(self):
+        self.saved.side_effect = ["270", "90", "90", "90"]
+        _, commands = self.run_events(
+            [(0, "change"), (10, "change"), (20, "stop")],
+            [output(rotation="normal")] * 2)
+        self.assertEqual([cmd for _, cmd in commands if len(cmd) > 1],
+                         [[display.WLR_RANDR, "--output", "HDMI-A-1", "--transform", "90"]])
+
+    def test_stop_during_debounce_does_not_query(self):
+        _, commands = self.run_events([(0, "change"), (1, "stop")], [])
+        self.assertEqual(commands, [])
 
     def test_unreadable_transform_does_not_issue_blind_commands(self):
-        self.assertEqual(self.run_watch([output(rotation=None)]), [])
+        _, commands = self.run_events([(0, "change"), (10, "stop")],
+                                      [output(rotation=None)])
+        self.assertEqual(len(commands), 1)
 
-    def test_rejected_correction_is_bounded_and_nonfatal(self):
+    def test_query_failure_and_next_event_are_nonfatal(self):
+        _, commands = self.run_events(
+            [(0, "change"), (4, "change"), (10, "stop")],
+            [subprocess.TimeoutExpired("wlr-randr", 3), output(rotation="normal")])
+        self.assertEqual(len([cmd for _, cmd in commands if len(cmd) > 1]), 1)
+
+    def test_rejected_correction_rate_limited(self):
+        calls = []
+
         def run(args, **kwargs):
             if len(args) == 1:
                 return Mock(stdout=output(rotation="normal"))
+            calls.append(args)
             raise subprocess.CalledProcessError(1, args)
-        with patch.object(display.subprocess, "run", side_effect=run) as cmd:
-            display.watch_rotation("270", self.clock, self.saved, duration=60,
-                                   interval=2, clock=self.clock.clock)
-        self.assertEqual(sum(len(call.args[0]) > 1 for call in cmd.call_args_list), 3)
+
+        with patch.object(display.subprocess, "run", side_effect=run):
+            for now in (0, 4, 8, 12, 16):
+                self.clock.now = now
+                self.reconciler.check()
+        self.assertEqual(len(calls), 3)
+
+    def test_listener_reconnects_after_disconnection(self):
+        first = Mock()
+        first.__enter__ = Mock(return_value=first)
+        first.__exit__ = Mock(return_value=False)
+        first.wait.side_effect = OSError("compositor disconnected")
+        second = Mock()
+        second.__enter__ = Mock(return_value=second)
+        second.__exit__ = Mock(return_value=False)
+        second.wait.return_value = "stop"
+        factory = Mock(side_effect=[first, second])
+        with patch.object(display.os.path, "isfile", return_value=True):
+            display.watch_rotation(self.clock, object(), self.saved,
+                                   source_factory=factory, clock=self.clock.clock)
+        self.assertEqual(factory.call_count, 2)
+        self.assertEqual(self.clock.now, 1)
+
+    def test_missing_protocol_does_not_retry_or_block_browser(self):
+        factory = Mock(side_effect=display.UnsupportedOutputEvents("not supported"))
+        with patch.object(display.os.path, "isfile", return_value=True):
+            display.watch_rotation(self.clock, object(), self.saved,
+                                   source_factory=factory, clock=self.clock.clock)
+        factory.assert_called_once()
+        self.assertEqual(self.clock.now, 0)
 
 
 if __name__ == "__main__":

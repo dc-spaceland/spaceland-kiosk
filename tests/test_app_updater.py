@@ -62,11 +62,11 @@ class AppUpdaterTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d); archive=path/"app.tar.gz"; stage=path/"stage"; stage.mkdir()
             with tarfile.open(archive,"w:gz") as tar:
-                for name in updater.REQUIRED:
+                for name in sorted(set(updater.REQUIRED) | {"app/output_events.py", "app/setup_navigation.py"}):
                     tar.add(repo/name,arcname=name,recursive=False)
             updater.extract(archive,stage)
             self.assertEqual(updater.version_at(stage),updater.version_at(repo))
-            for name in updater.REQUIRED:
+            for name in set(updater.REQUIRED) | {"app/output_events.py", "app/setup_navigation.py"}:
                 self.assertTrue((stage/name).is_file())
 
     def test_extract_rejects_unsafe_members(self):

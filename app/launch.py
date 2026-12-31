@@ -1,6 +1,7 @@
 """Launch Chromium as the ordinary kiosk user with its persistent profile."""
 import secrets
 import signal
+import socket
 import subprocess
 import threading
 from contextlib import contextmanager
@@ -37,10 +38,21 @@ def chromium_session(profile, target, rotation):
     apply_rotation(rotation)
     browser = subprocess.Popen(chromium_args(profile, target))
     stop = threading.Event()
-    monitor = threading.Thread(
-        target=watch_rotation, args=(rotation, stop, lambda: settings()[1]),
-        name="startup-orientation", daemon=True)
-    monitor.start()
+    wake_read = wake_write = monitor = None
+    try:
+        wake_read, wake_write = socket.socketpair()
+        monitor = threading.Thread(
+            target=watch_rotation, args=(stop, wake_read, lambda: settings()[1]),
+            name="display-orientation-events", daemon=True)
+        monitor.start()
+    except (OSError, RuntimeError) as exc:
+        # A listener initialization failure must not keep the display down.
+        print(f"Display event listener unavailable: {exc}; leaving Chromium running.",
+              flush=True)
+        for wake in (wake_read, wake_write):
+            if wake is not None:
+                wake.close()
+        monitor = None
     # systemd normally stops the entire service cgroup. Also forward a
     # shutdown to Chromium if its desktop integration uses a separate scope.
     def on_term(signum, _frame):
@@ -58,14 +70,21 @@ def chromium_session(profile, target, rotation):
     finally:
         signal.signal(signal.SIGTERM, previous)
         stop.set()
-        # wlr-randr subprocesses have a three-second timeout. Let the old
-        # watcher finish before starting another Chromium instance.
-        monitor.join(timeout=4)
+        # Wake a blocked Wayland listener immediately. If a check is already
+        # in progress, its query and apply subprocesses are each bounded.
+        if monitor is not None:
+            try:
+                wake_write.send(b"\0")
+            except OSError:
+                pass
+            monitor.join(timeout=7)
+            wake_read.close()
+            wake_write.close()
 
 
 def run_configured(profile, target, rotation):
     # Configured pages remain independent of local HTTP readiness and never
-    # receive setup-navigation recovery. The only startup check is rotation.
+    # receive setup-navigation recovery. Rotation is reconciled on display events.
     with chromium_session(profile, target, rotation) as browser:
         return browser.wait()
 

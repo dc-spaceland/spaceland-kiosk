@@ -3,13 +3,16 @@ import os
 import re
 import subprocess
 import time
+from collections import deque
 
 from common import validate_rotation
+from output_events import OutputEvents, UnsupportedOutputEvents
 
 WLR_RANDR = "/usr/bin/wlr-randr"
-ROTATION_VERIFY_SECONDS = 60
-ROTATION_VERIFY_INTERVAL = 3
-ROTATION_VERIFY_MAX_CORRECTIONS = 3
+SETTLE_SECONDS = 2
+MAX_SETTLE_SECONDS = 5
+CORRECTION_WINDOW = 60
+MAX_CORRECTIONS = 3
 
 def enabled_outputs(text):
     """Trixie wlr-randr text format; return enabled output names only."""
@@ -89,73 +92,107 @@ def normalized_rotation(value):
         return "normal"
 
 
-def watch_rotation(rotation, stop, current_rotation, *,
-                   duration=ROTATION_VERIFY_SECONDS,
-                   interval=ROTATION_VERIFY_INTERVAL,
-                   max_corrections=ROTATION_VERIFY_MAX_CORRECTIONS,
-                   clock=time.monotonic):
-    """Watch for a late compositor/output change without delaying Chromium.
+class RotationReconciler:
+    """Compare only after an output event; bound conflicts with another manager."""
 
-    Correct observed mismatches only, for a bounded startup window. Stop if
-    the saved setting changes, Chromium exits, or another output manager
-    repeatedly overrides the requested transform.
-    """
-    rotation = normalized_rotation(rotation)
-    if not os.path.isfile(WLR_RANDR):
-        return
-    deadline = clock() + duration
-    corrections = 0
-    observed = False
-    env = {**os.environ, "LC_ALL": "C"}
-    while not stop.is_set():
-        remaining = deadline - clock()
-        if remaining <= 0 or stop.wait(min(interval, remaining)):
-            break
-        if clock() >= deadline:
-            break
+    def __init__(self, stop, current_rotation, clock=time.monotonic):
+        self.stop = stop
+        self.current_rotation = current_rotation
+        self.clock = clock
+        self.attempts = deque()
+        self.suppressed = False
+        self.env = {**os.environ, "LC_ALL": "C"}
+
+    def check(self):
+        if self.stop.is_set():
+            return
         try:
-            if normalized_rotation(current_rotation()) != rotation:
-                print("Startup orientation verification stopped: saved rotation changed.", flush=True)
-                return
+            rotation = normalized_rotation(self.current_rotation())
             result = subprocess.run([WLR_RANDR], capture_output=True, text=True,
-                                    env=env, timeout=3, check=True)
+                                    env=self.env, timeout=3, check=True)
             outputs = enabled_output_transforms(result.stdout)
-            observed = observed or any(t is not None for t in outputs.values())
             mismatches = {name: transform for name, transform in outputs.items()
                           if transform is not None and transform != rotation}
-            if not mismatches or stop.is_set():
-                continue
-            if corrections >= max_corrections:
-                print("Startup orientation verification reached its correction limit; "
-                      "leaving the desktop running.", flush=True)
+            if not mismatches or self.stop.is_set():
                 return
-            # Recheck in case a dashboard operation changed settings while
-            # wlr-randr was querying output state.
-            if normalized_rotation(current_rotation()) != rotation:
-                print("Startup orientation verification stopped: saved rotation changed.", flush=True)
+            # Do not apply an old value if the administrator changed it
+            # while the compositor was being queried.
+            if normalized_rotation(self.current_rotation()) != rotation or self.stop.is_set():
                 return
+            now = self.clock()
+            while self.attempts and now - self.attempts[0] >= CORRECTION_WINDOW:
+                self.attempts.popleft()
+            if len(self.attempts) >= MAX_CORRECTIONS:
+                if not self.suppressed:
+                    print("Display orientation correction rate limit reached; "
+                          "waiting for a later display event.", flush=True)
+                    self.suppressed = True
+                return
+            self.suppressed = False
             args = [WLR_RANDR]
             for name in mismatches:
                 args.extend(["--output", name, "--transform", rotation])
-            corrections += 1
-            print("Display rotation changed after startup: "
+            self.attempts.append(now)
+            print("Display configuration changed: "
                   + ", ".join(f"{name}={transform}" for name, transform in mismatches.items())
                   + f"; restoring {rotation}.", flush=True)
             subprocess.run(args, capture_output=True, text=True,
-                           env=env, timeout=3, check=True)
-            print(f"Display rotation reapplied: {rotation} ({', '.join(mismatches)})", flush=True)
+                           env=self.env, timeout=3, check=True)
+            print(f"Display rotation reapplied: {rotation} ({', '.join(mismatches)})",
+                  flush=True)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
-            # Missing/disconnected outputs or a rejected transform must not
-            # prevent Chromium from operating.
-            if corrections and corrections >= max_corrections:
-                print(f"Startup orientation correction limit reached: {exc}", flush=True)
-                return
-    if stop.is_set():
+            print(f"Display orientation check unsuccessful: {exc}; leaving Chromium running.",
+                  flush=True)
+
+
+def watch_events(source, reconcile, stop, *, clock=time.monotonic,
+                 settle=SETTLE_SECONDS, max_settle=MAX_SETTLE_SECONDS):
+    """Debounce event bursts; an idle output connection waits indefinitely."""
+    deadline = first = None
+    while not stop.is_set():
+        now = clock()
+        if deadline is not None and now >= deadline:
+            deadline = first = None
+            reconcile()
+            continue
+        event = source.wait(None if deadline is None else deadline - now)
+        if event == "stop" or stop.is_set():
+            return
+        if event == "change":
+            now = clock()
+            if first is None:
+                first = now
+            deadline = min(now + settle, first + max_settle)
+
+
+def watch_rotation(stop, wake, current_rotation, *, source_factory=OutputEvents,
+                   clock=time.monotonic):
+    """Subscribe for the browser's lifetime. Never periodically query outputs.
+
+    A later compositor reconnection gets a new initial snapshot. Retry only a
+    broken event connection with bounded backoff, not the display itself.
+    """
+    if not os.path.isfile(WLR_RANDR):
         return
-    if corrections:
-        print(f"Startup orientation verification ended after {corrections} correction attempt(s).",
-              flush=True)
-    elif observed:
-        print("Startup orientation verification complete; no correction needed.", flush=True)
-    else:
-        print("Startup orientation verification ended without a readable enabled output.", flush=True)
+    reconciler = RotationReconciler(stop, current_rotation, clock)
+    delay = 1
+    while not stop.is_set():
+        connected_at = clock()
+        try:
+            with source_factory(wake) as source:
+                print("Listening for Wayland display configuration events.", flush=True)
+                watch_events(source, reconciler.check, stop, clock=clock)
+                return
+        except UnsupportedOutputEvents as exc:
+            print(f"Display orientation events unavailable: {exc}; leaving Chromium running.",
+                  flush=True)
+            return
+        except OSError as exc:
+            if stop.is_set():
+                return
+            if clock() - connected_at >= 60:
+                delay = 1
+            print(f"Display event connection lost: {exc}; retrying in {delay}s.", flush=True)
+            if stop.wait(delay):
+                return
+            delay = min(30, delay * 2)

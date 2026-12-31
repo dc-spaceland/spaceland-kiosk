@@ -175,10 +175,19 @@ class LaunchTests(unittest.TestCase):
             rotate.assert_called_once_with("90")
             setup.assert_not_called()
             self.monitor.assert_called_once()
-            self.assertEqual(self.monitor.call_args.args[0], "90")
+            self.assertEqual(self.monitor.call_args.args[2](), "90")
             args = spawn.call_args.args[0]
             self.assertEqual(args[-1], "https://example.test")
             self.assertIn(f"--user-data-dir={home}/.local/share/spaceland-kiosk/chromium", args)
+
+    def test_event_listener_error_does_not_prevent_browser(self):
+        browser = self.browser()
+        with patch.object(launch.subprocess, "Popen", return_value=browser) as spawn, \
+             patch.object(launch.socket, "socketpair", side_effect=OSError("test socket failure")):
+            self.assertEqual(launch.run_configured(Path("/tmp/profile"), "https://example.test", "90"), 0)
+            spawn.assert_called_once()
+            browser.wait.assert_called_once()
+            self.monitor.assert_not_called()
 
     def test_configuration_change_prevents_recovery_restart(self):
         browser = self.browser()
